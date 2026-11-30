@@ -26,9 +26,9 @@ always what main says.
 - The live check passes when the new task writes a heartbeat line.
 - CI reaches AWS through GitHub's OIDC provider and the role in
   infra/github-oidc.cfn.yml, which only a job on main can assume. The
-  repo holds no AWS keys. Its only secrets are governor's hook URL and
-  key, which the deploy passes to governor's alarm-hook action
-  (alerting.md).
+  repo holds no AWS keys and no secrets. The deploy passes governor's
+  alarm-hook action the Parameter Store names of the hook's URL and key,
+  never their values (alerting.md).
 - An image's tag is a hash of the files it is built from, so an
   unchanged image is not rebuilt and a rollback reuses the old one.
 - Every action, base image and tool a build fetches is pinned: actions
@@ -46,4 +46,6 @@ History: Set when the repo was made, October 2026, following spotimy.
 Governor's hook URL and key became the repo's only secrets, and the
 deploy run began applying the alarm hook's stack, on 30 November 2026
 (#161). The owner may start the deploy by hand on main since
-30 November 2026, at the owner's request (#167).
+30 November 2026, at the owner's request (#167). The repo holds no
+secrets again since 30 November 2026, when governor's hook URL and key
+moved to Parameter Store (#169).
