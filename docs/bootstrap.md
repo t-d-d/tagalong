@@ -35,7 +35,7 @@ It signs in under a throwaway folder, stores the login as the SecureString `/tag
      --parameter-overrides GitHubOwnerId=<owner id> GitHubRepoId=<repo id>
    ```
 
-4. Set the repo variables `AWS_DEPLOY_ROLE_ARN` (the stack's output) and `AWS_REGION` (`us-east-1`). The only secrets are the two optional ones for governor's hook, in section 7.
+4. Set the repo variables `AWS_DEPLOY_ROLE_ARN` (the stack's output) and `AWS_REGION` (`us-east-1`). The repo has no secrets. Governor's hook keeps its URL and key in Parameter Store, in section 7.
 5. Give main a ruleset that requires a pull request and the `gate` check.
 
 ## 4. The first deploy
@@ -77,6 +77,7 @@ aws cloudwatch set-alarm-state --alarm-name tagalong-error-lines \
 
 Each alarm can also start a governor session that reads the logs and files what it finds ([alerting.md](constraints/alerting.md)). The deploy calls governor's `alarm-hook` action, which subscribes a function to `tagalong-alerts` from a stack of its own, `alarm-hook`. The email stays subscribed, so it still arrives whether or not the hook works.
 
-1. Mint the key for the `operator` hook at key version 1, which `.github/governor.json` names. How to mint one is in `docs/hooks.md` in t-d-d/gh-governor.
-2. Set two repository secrets: `GOVERNOR_HOOK_URL`, governor's hook URL, and `GOVERNOR_HOOK_KEY`, the key. They are secrets, not variables, because the deploy's log is public.
-3. Start the deploy by hand on main, from the Actions tab or with `gh workflow run deploy.yml --ref main`, and it applies the hook's stack. Until both secrets are set, the action applies nothing and the deploy passes without it.
+The hook's URL and key are two Parameter Store values in `us-east-1`, beside the alert address: `/tagalong/governor/hook-url`, governor's hook URL, and `/tagalong/governor/hook-key`, a SecureString holding the key. The deploy passes the action their names, and the hook's function reads the values when it runs, so neither is in GitHub or the deploy's public log.
+
+1. Mint the key for the `operator` hook at key version 1, which `.github/governor.json` names, with governor's key script, and have it write the key to `/tagalong/governor/hook-key` and the URL to `/tagalong/governor/hook-url`. How to run it is in `docs/hooks.md` in t-d-d/gh-governor.
+2. Start the deploy by hand on main, from the Actions tab or with `gh workflow run deploy.yml --ref main`, and it applies the hook's stack. Until both parameters exist, the action applies nothing and the deploy passes without it.

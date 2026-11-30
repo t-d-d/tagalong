@@ -70,9 +70,10 @@ jobs:
         run: scripts/deploy.sh app
       # Governor's action subscribes a function of its own, in a stack of its
       # own, to the alert topic, and each alarm then starts governor's
-      # operator hook (alerting.md). With either secret unset it applies
-      # nothing and passes. The runner prints a step's inputs before the
-      # action can mask them, so both come straight from secrets. The
+      # operator hook (alerting.md). The hook's URL and key live in Parameter
+      # Store, and the step passes only their names: the function reads the
+      # values when it runs, and nothing in GitHub holds them (#169). With
+      # either parameter missing the action applies nothing and passes. The
       # topic's ARN names the account, so the ARN and the account id inside
       # it are masked before either is used, wherever else the id appears.
       - name: Read the alert topic's ARN
@@ -86,11 +87,11 @@ jobs:
           echo "::add-mask::$account"
           echo "arn=$arn" >> "$GITHUB_OUTPUT"
       - name: Send each alarm to governor's operator hook
-        uses: t-d-d/gh-governor/.github/actions/alarm-hook@39c6f1a5ff3c67380bc6bc4e363be4b5fa3098d2 # v1.1.0
+        uses: t-d-d/gh-governor/.github/actions/alarm-hook@e87f55cd75df9191c6953e5346c7b66fa2830470 # v1.2.0
         with:
           topic-arn: ${{ steps.topic.outputs.arn }}
-          hook-url: ${{ secrets.GOVERNOR_HOOK_URL }}
-          hook-key: ${{ secrets.GOVERNOR_HOOK_KEY }}
+          hook-url-parameter: /tagalong/governor/hook-url
+          hook-key-parameter: /tagalong/governor/hook-key
           label: tagalong
       - name: Wait for the new task's heartbeat
         run: scripts/deploy.sh live
