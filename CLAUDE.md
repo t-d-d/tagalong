@@ -41,7 +41,7 @@ tagalong puts Claude in WhatsApp groups: a linked WhatsApp device and a service 
 - Never push to main. One branch per issue.
 - Run the `pre-push` skill before every push. It ends by raising the pull request.
 - The pull request body follows the `pr-description` skill.
-- Nothing deploys except a green merge to main. Never deploy by hand.
+- Nothing deploys except a green merge to main, or the owner starting the same run by hand on main. Never start a deploy yourself unless the owner asks.
 - Governor's PR review merges a pull request that passes the `pr-review` checklist. One that fails waits for your edit or for the owner. One that changes a path on the human-only list in `.github/governor.json` waits for the owner. Do not merge your own pull request.
 
 ## Issues
