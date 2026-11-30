@@ -1,6 +1,6 @@
 {
   "$schema": "https://raw.githubusercontent.com/t-d-d/gh-governor/aa9ea3a97772dd74575ce44761a9312f0c60ed0a/schema/governor.schema.json",
-  "environment": "askme",
+  "environment": "infra",
   "workflows": {
     "ci": ".github/workflows/deploy.yml"
   },
