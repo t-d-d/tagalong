@@ -81,3 +81,4 @@ The hook's URL and key are two Parameter Store values in `us-east-1`, beside the
 
 1. Mint the key for the `operator` hook at key version 1, which `.github/governor.json` names, with governor's key script, and have it write the key to `/tagalong/governor/hook-key` and the URL to `/tagalong/governor/hook-url`. How to run it is in `docs/hooks.md` in t-d-d/gh-governor.
 2. Start the deploy by hand on main, from the Actions tab or with `gh workflow run deploy.yml --ref main`, and it applies the hook's stack. Until both parameters exist, the action applies nothing and the deploy passes without it.
+3. If the repo still has the repository secrets `GOVERNOR_HOOK_URL` and `GOVERNOR_HOOK_KEY` from before the move to Parameter Store, delete them. A workflow on any branch can read a repository secret.

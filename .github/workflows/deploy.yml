@@ -2,7 +2,7 @@ name: deploy
 
 # A merge to main deploys. The owner can also start the same run by hand,
 # from the Actions tab or with gh workflow run, to deploy main's newest
-# commit again: after setting a secret the deploy reads, say. A run started
+# commit again: after setting a parameter the deploy reads, say. A run started
 # on any other branch runs the gate and deploys nothing (the deploy job's
 # condition, and repo-and-delivery.md).
 on:

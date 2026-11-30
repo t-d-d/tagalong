@@ -161,8 +161,8 @@ describe("fitness: each alarm also starts governor's operator hook (alerting.md)
 
   // A repository secret can be read by a workflow on any branch, so the
   // hook's URL and key live in Parameter Store under /tagalong/, and the
-  // deploy passes only their names. The action reads them through the deploy
-  // role, which only a job on main can assume (#169).
+  // deploy passes only their names. The hook's function reads the values
+  // when it runs, so no workflow on any branch can see them (#169).
   it("passes the names of the hook's URL and key parameters, never their values", () => {
     expect(hook?.with?.["hook-url-parameter"]).toBe(
       "/tagalong/governor/hook-url",
@@ -178,7 +178,8 @@ describe("fitness: each alarm also starts governor's operator hook (alerting.md)
   it("leaves no workflow reading a secret", () => {
     for (const path of workflowPaths()) {
       expect(readRepoFile(path), path).not.toMatch(/GOVERNOR_HOOK/u);
-      expect(readRepoFile(path), path).not.toMatch(/\bsecrets\./u);
+      // secrets.NAME, secrets['NAME'], toJSON(secrets) and secrets: inherit.
+      expect(readRepoFile(path), path).not.toMatch(/\bsecrets\s*[.[:)]/u);
     }
   });
 
