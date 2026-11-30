@@ -28,10 +28,19 @@ describe("fitness: every constraint file has the same parts (docs/constraints/RE
     const code = repoFiles().filter((path) =>
       /\.(ts|js|py|sh|ya?ml)$|Dockerfile$/u.test(path),
     );
+    // A full path to a file the repo holds, such as a prompt file, is not
+    // a constraint's name.
+    const files = new Set(repoFiles());
     const named = new Set(
       code.flatMap((path) =>
-        [...readRepoFile(path).matchAll(/\b([a-z][a-z-]+)\.md\b/gu)].map(
-          (match) => match[1] ?? "",
+        [
+          ...readRepoFile(path).matchAll(
+            /(?<![\w./-])((?:[\w.-]+\/)*)([a-z][a-z-]+)\.md\b/gu,
+          ),
+        ].flatMap((match) =>
+          files.has(`${match[1] ?? ""}${match[2] ?? ""}.md`) && match[1] !== ""
+            ? []
+            : [match[2] ?? ""],
         ),
       ),
     );

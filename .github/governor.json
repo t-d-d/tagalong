@@ -10,6 +10,14 @@
     "claimRemoves": ["workflow: ready for development"]
   },
   "summons": {},
+  "hooks": {
+    "operator": {
+      "keyVersion": 1,
+      "prompt": {
+        "file": ".github/hooks/operator.md"
+      }
+    }
+  },
   "prMessages": {},
   "subscribeMessages": {},
   "ciMessages": {

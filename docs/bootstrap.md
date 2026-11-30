@@ -35,7 +35,7 @@ It signs in under a throwaway folder, stores the login as the SecureString `/tag
      --parameter-overrides GitHubOwnerId=<owner id> GitHubRepoId=<repo id>
    ```
 
-4. Set the repo variables `AWS_DEPLOY_ROLE_ARN` (the stack's output) and `AWS_REGION` (`us-east-1`). There are no secrets to set.
+4. Set the repo variables `AWS_DEPLOY_ROLE_ARN` (the stack's output) and `AWS_REGION` (`us-east-1`). The only secrets are the two optional ones for governor's hook, in section 7.
 5. Give main a ruleset that requires a pull request and the `gate` check.
 
 ## 4. The first deploy
@@ -72,3 +72,11 @@ To check that an alarm reaches you, run this in CloudShell in `us-east-1`:
 aws cloudwatch set-alarm-state --alarm-name tagalong-error-lines \
   --state-value ALARM --state-reason "Checking the alert email arrives"
 ```
+
+## 7. Governor's hook (optional)
+
+Each alarm can also start a governor session that reads the logs and files what it finds ([alerting.md](constraints/alerting.md)). The deploy calls governor's `alarm-hook` action, which subscribes a function to `tagalong-alerts` from a stack of its own, `alarm-hook`. The email stays subscribed, so it still arrives whether or not the hook works.
+
+1. Mint the key for the `operator` hook at key version 1, which `.github/governor.json` names. How to mint one is in `docs/hooks.md` in t-d-d/gh-governor.
+2. Set two repository secrets: `GOVERNOR_HOOK_URL`, governor's hook URL, and `GOVERNOR_HOOK_KEY`, the key. They are secrets, not variables, because the deploy's log is public.
+3. The next deploy applies the hook's stack. Until both secrets are set, the action applies nothing and the deploy passes without it.

@@ -59,6 +59,27 @@ jobs:
         run: echo "stack=started" >> "$GITHUB_OUTPUT"
       - name: Build the images and deploy the stack
         run: scripts/deploy.sh app
+      # Governor's action subscribes a function of its own, in a stack of its
+      # own, to the alert topic, and each alarm then starts governor's
+      # operator hook (alerting.md). With either secret unset it applies
+      # nothing and passes. The runner prints a step's inputs before the
+      # action can mask them, so both come straight from secrets, and the
+      # topic's ARN, which names the account, is masked before it is used.
+      - name: Read the alert topic's ARN
+        id: topic
+        run: |
+          arn=$(aws cloudformation describe-stack-resource --stack-name tagalong-app \
+            --logical-resource-id AlertTopic \
+            --query StackResourceDetail.PhysicalResourceId --output text)
+          echo "::add-mask::$arn"
+          echo "arn=$arn" >> "$GITHUB_OUTPUT"
+      - name: Send each alarm to governor's operator hook
+        uses: t-d-d/gh-governor/.github/actions/alarm-hook@39c6f1a5ff3c67380bc6bc4e363be4b5fa3098d2 # v1.1.0
+        with:
+          topic-arn: ${{ steps.topic.outputs.arn }}
+          hook-url: ${{ secrets.GOVERNOR_HOOK_URL }}
+          hook-key: ${{ secrets.GOVERNOR_HOOK_KEY }}
+          label: tagalong
       - name: Wait for the new task's heartbeat
         run: scripts/deploy.sh live
       # mark-live-ok reads this to tell a pass in this attempt from one an

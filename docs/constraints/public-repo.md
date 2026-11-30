@@ -17,8 +17,9 @@ foothold.
   volume, beside the device.
 - The stacks take ids, subnets and images as parameters, and name AWS
   values by Parameter Store path, never by value.
-- Repo variables hold the deploy role's ARN and the region. Nothing
-  else is set in GitHub.
+- Repo variables hold the deploy role's ARN and the region. Repo
+  secrets hold governor's hook URL and key (alerting.md). Nothing else
+  is set in GitHub.
 - fitness/public-repo.static.ts refuses any run of ten or more digits
   outside those ranges, and any env_ or session id that is not a fake.
 
@@ -27,4 +28,5 @@ foothold.
 - Commit a real groups.json, state.json or log, even as an example.
 - Write a value into a doc to save looking it up.
 
-History: Set when the repo was made, October 2026.
+History: Set when the repo was made, October 2026. Governor's hook URL
+and key became repo secrets on 30 November 2026 (#161).
