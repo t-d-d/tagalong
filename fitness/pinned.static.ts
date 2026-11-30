@@ -47,7 +47,9 @@ describe("fitness: everything a build fetches is pinned (repo-and-delivery.md)",
           );
         for (const step of job.steps ?? []) {
           if (step.uses !== undefined)
-            expect(step.uses, path).toMatch(/^[\w.-]+\/[\w.-]+@[0-9a-f]{40}$/u);
+            expect(step.uses, path).toMatch(
+              /^[\w.-]+\/[\w.-]+(?:\/[\w.-]+)*@[0-9a-f]{40}$/u,
+            );
         }
       }
     }

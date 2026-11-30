@@ -20,6 +20,7 @@ on:
       - docs/ISSUE_TEMPLATE.md
       - CLAUDE.md
       - .claude/skills/pr-review/SKILL.md
+      - .github/hooks/operator.md
 
 permissions:
   contents: read
