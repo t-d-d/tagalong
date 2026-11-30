@@ -15,9 +15,11 @@ always what main says.
 - One command, npm run gate, runs the whole gate, locally and in CI.
 - CI and deploys run on GitHub Actions, standard hosted runners only.
   The images are built on the arm64 runner, natively.
-- A green merge to main deploys, through scripts/deploy.sh. Nothing
-  else deploys, except the same run putting back the commit tagged
-  live-ok when the deploy or its live check fails.
+- A green merge to main deploys, through scripts/deploy.sh. The owner
+  may also start the same run by hand on main, which deploys main's
+  newest commit again. A run started on another branch deploys nothing.
+  Nothing else deploys, except the same run putting back the commit
+  tagged live-ok when the deploy or its live check fails.
 - The deploy run also applies the alarm hook's stack, through
   governor's alarm-hook action and not through scripts/deploy.sh
   (alerting.md).
@@ -43,4 +45,5 @@ always what main says.
 History: Set when the repo was made, October 2026, following spotimy.
 Governor's hook URL and key became the repo's only secrets, and the
 deploy run began applying the alarm hook's stack, on 30 November 2026
-(#161).
+(#161). The owner may start the deploy by hand on main since
+30 November 2026, at the owner's request (#167).

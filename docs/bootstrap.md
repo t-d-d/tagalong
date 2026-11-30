@@ -79,4 +79,4 @@ Each alarm can also start a governor session that reads the logs and files what 
 
 1. Mint the key for the `operator` hook at key version 1, which `.github/governor.json` names. How to mint one is in `docs/hooks.md` in t-d-d/gh-governor.
 2. Set two repository secrets: `GOVERNOR_HOOK_URL`, governor's hook URL, and `GOVERNOR_HOOK_KEY`, the key. They are secrets, not variables, because the deploy's log is public.
-3. The next deploy applies the hook's stack. Until both secrets are set, the action applies nothing and the deploy passes without it.
+3. Start the deploy by hand on main, from the Actions tab or with `gh workflow run deploy.yml --ref main`, and it applies the hook's stack. Until both secrets are set, the action applies nothing and the deploy passes without it.
