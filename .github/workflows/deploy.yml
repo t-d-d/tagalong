@@ -63,15 +63,18 @@ jobs:
       # own, to the alert topic, and each alarm then starts governor's
       # operator hook (alerting.md). With either secret unset it applies
       # nothing and passes. The runner prints a step's inputs before the
-      # action can mask them, so both come straight from secrets, and the
-      # topic's ARN, which names the account, is masked before it is used.
+      # action can mask them, so both come straight from secrets. The
+      # topic's ARN names the account, so the ARN and the account id inside
+      # it are masked before either is used, wherever else the id appears.
       - name: Read the alert topic's ARN
         id: topic
         run: |
           arn=$(aws cloudformation describe-stack-resource --stack-name tagalong-app \
             --logical-resource-id AlertTopic \
             --query StackResourceDetail.PhysicalResourceId --output text)
+          account=$(cut -d: -f5 <<< "$arn")
           echo "::add-mask::$arn"
+          echo "::add-mask::$account"
           echo "arn=$arn" >> "$GITHUB_OUTPUT"
       - name: Send each alarm to governor's operator hook
         uses: t-d-d/gh-governor/.github/actions/alarm-hook@39c6f1a5ff3c67380bc6bc4e363be4b5fa3098d2 # v1.1.0

@@ -11,7 +11,7 @@ Find out why it fired.
 Then act on what you found.
 
 - If the fault needs the owner, such as a logged-out device, a dead Claude login or a Parameter Store value, file a `type: chore` issue labelled `mode: human`. Say what you found and list the owner's steps.
-- If the fault needs a fix in the repo, file a `type: bug` issue, then raise the pull request that closes it, following `CLAUDE.md`.
+- If the fault needs a fix in the repo, file a `type: bug` issue labelled `mode: afk`, claim it with `workflow: under development` (`docs/issue-workflow.md`), then raise the pull request that closes it, following `CLAUDE.md`.
 - If the alarm cleared itself and you find no fault, file nothing. Say what you read in your reply.
 
 Before filing, look for an open issue on the same fault. If one exists, comment on it instead of filing another.

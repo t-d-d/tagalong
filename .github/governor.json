@@ -11,10 +11,12 @@
   },
   "summons": {},
   "hooks": {
-    "operator": {
-      "keyVersion": 1,
-      "prompt": {
-        "file": ".github/hooks/operator.md"
+    "sessions": {
+      "operator": {
+        "keyVersion": 1,
+        "prompt": {
+          "file": ".github/hooks/operator.md"
+        }
       }
     }
   },

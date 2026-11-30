@@ -98,13 +98,15 @@ const hookAction =
   /^t-d-d\/gh-governor\/\.github\/actions\/alarm-hook@[0-9a-f]{40}$/u;
 
 const hooksSchema = z.object({
-  hooks: z.record(
-    z.string(),
-    z.object({
-      keyVersion: z.number(),
-      prompt: z.object({ file: z.string() }),
-    }),
-  ),
+  hooks: z.object({
+    sessions: z.record(
+      z.string(),
+      z.object({
+        keyVersion: z.number(),
+        prompt: z.object({ file: z.string() }),
+      }),
+    ),
+  }),
 });
 
 describe("fitness: each alarm also starts governor's operator hook (alerting.md)", () => {
@@ -114,12 +116,12 @@ describe("fitness: each alarm also starts governor's operator hook (alerting.md)
   const hook = steps[hookIndex];
 
   it("names one hook, operator, with a prompt file that exists", () => {
-    const { hooks } = hooksSchema.parse(
+    const { sessions } = hooksSchema.parse(
       JSON.parse(readRepoFile(".github/governor.json")),
-    );
-    expect(Object.keys(hooks)).toEqual(["operator"]);
-    expect(hooks.operator?.keyVersion).toBe(1);
-    expect(repoFiles()).toContain(hooks.operator?.prompt.file);
+    ).hooks;
+    expect(Object.keys(sessions)).toEqual(["operator"]);
+    expect(sessions.operator?.keyVersion).toBe(1);
+    expect(repoFiles()).toContain(sessions.operator?.prompt.file);
   });
 
   it("calls governor's action, pinned by commit, after the app stack's deploy", () => {
@@ -144,6 +146,14 @@ describe("fitness: each alarm also starts governor's operator hook (alerting.md)
     expect(steps[reader]?.run).toMatch(
       /--stack-name tagalong-app[\s\S]*--logical-resource-id AlertTopic/u,
     );
+    // The ARN names the account, and the run log is public, so the ARN and
+    // the account id inside it are both masked before the output is set.
+    expect(steps[reader]?.run).toMatch(
+      /echo "::add-mask::\$arn"\n[\s\S]*echo "::add-mask::\$account"\n[\s\S]*echo "arn=\$arn" >> "\$GITHUB_OUTPUT"/u,
+    );
+    expect(steps[reader]?.run).toMatch(
+      /account=\$\(cut -d: -f5 <<< "\$arn"\)/u,
+    );
     expect(hook?.with?.label).toBe("tagalong");
     expect(hook?.with?.["fallback-topic-arn"]).toBeUndefined();
     expect(hook?.with?.["fallback-email"]).toBeUndefined();
@@ -155,6 +165,16 @@ describe("fitness: each alarm also starts governor's operator hook (alerting.md)
     expect(hook?.with?.["hook-url"]).toBe("${{ secrets.GOVERNOR_HOOK_URL }}");
     expect(hook?.with?.["hook-key"]).toBe("${{ secrets.GOVERNOR_HOOK_KEY }}");
     for (const path of workflowPaths()) {
+      // A workflow's or job's env block, or another step's input, is read
+      // here as text, since the parsed workflow keeps only steps' env.
+      const lines = readRepoFile(path)
+        .split("\n")
+        .filter((line) => line.includes("GOVERNOR_HOOK"));
+      for (const line of lines)
+        expect(line, path).toMatch(
+          /^ {10}hook-(url|key): \$\{\{ secrets\.GOVERNOR_HOOK_(URL|KEY) \}\}$/u,
+        );
+      expect(lines.length, path).toBe(path === deployPath ? 2 : 0);
       for (const job of Object.values(readWorkflow(path).jobs)) {
         for (const step of job.steps ?? []) {
           const exposed = JSON.stringify([step.env ?? {}, step.run ?? ""]);
