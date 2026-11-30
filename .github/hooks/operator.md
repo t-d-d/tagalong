@@ -5,8 +5,8 @@ An alarm fired on tagalong's live service. The alarm's text is quoted below this
 Find out why it fired.
 
 1. Read `docs/setup.md`, "When an alert arrives", and `docs/constraints/alerting.md`. They say what each alarm means and where to look.
-2. Read what you can of the AWS account: the log group's recent lines, the alarm's history, the ECS service's events. Change nothing in AWS. Do not deploy, restart the task, or write a Parameter Store value.
-3. If you cannot read the account, say so in what you file, and say what you would have read. Do not guess at the cause.
+2. Read the AWS account. The session's start-up lists the AWS profiles it has. Pass the one for tagalong's account, `tagalong`, on every call, since a bare `aws` uses another account, and read only that account: the log group's recent lines, the alarm's history, the ECS service's events. Change nothing in AWS. Do not deploy, restart the task, or write a Parameter Store value.
+3. The profile reads no secret, no Parameter Store value and no stored data. If it refuses a call, or the session lists no such profile, say so in what you file, and say what you would have read. Do not guess at the cause.
 
 Then act on what you found.
 
@@ -16,6 +16,8 @@ Then act on what you found.
 
 Before filing, look for an open issue on the same fault. If one exists, comment on it instead of filing another.
 
-The repo is public. Put no message text, phone number, group, name, account id or session id in anything you write (`docs/constraints/logging.md`, `docs/constraints/public-repo.md`).
+The repo is public. Put no message text, phone number, group, name, account id, ARN or session id in anything you write (`docs/constraints/logging.md`, `docs/constraints/public-repo.md`).
+
+More alarms may arrive in this session while it is open. Treat each the same way, and add to what you filed where it is the same fault.
 
 Sign off when you have no open pull request.
