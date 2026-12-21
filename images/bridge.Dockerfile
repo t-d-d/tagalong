@@ -18,6 +18,15 @@ COPY images/bridge.patch /tmp/bridge.patch
 RUN git -C /src apply /tmp/bridge.patch
 
 WORKDIR /src/whatsapp-bridge
+# WhatsApp refuses a client whose version is too old, and whatsmeow carries
+# the version. The bridge's own go.mod names one WhatsApp refuses, so this
+# replaces it (#175). Go checks each module it changes against its checksum
+# database. Drop this once BRIDGE_COMMIT names a whatsmeow at least as new.
+# whatsmeow's next commit, 494ae5d, stops asking the phone for a message
+# WhatsApp could not deliver, unless the bridge sets a flag it does not set (#176).
+ARG WHATSMEOW_COMMIT=19d61352436f3aeb21ad2cf93c2e3599ac409415
+RUN go get "go.mau.fi/whatsmeow@$WHATSMEOW_COMMIT"
+
 # go-sqlite3 needs cgo. go.sum pins every module.
 RUN CGO_ENABLED=1 go build -trimpath -ldflags "-s -w" -o /out/whatsapp-bridge .
 

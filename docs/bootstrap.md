@@ -46,7 +46,13 @@ Confirm the alert email: AWS sends a link from `no-reply@sns.amazonaws.com`. No 
 
 ## 5. Moving the device
 
-The WhatsApp device is paired on a laptop with the bridge, and moved once ([one-device.md](constraints/one-device.md)). If it is not paired yet, run the bridge from [whatsapp-mcp](https://github.com/verygoodplugins/whatsapp-mcp) at the commit in [images/bridge.Dockerfile](../images/bridge.Dockerfile), scan its QR code from the phone under Linked devices, then stop it.
+The WhatsApp device is paired on a laptop with the bridge, and moved once ([one-device.md](constraints/one-device.md)). If it is not paired yet, check out the bridge from [whatsapp-mcp](https://github.com/verygoodplugins/whatsapp-mcp) at the `BRIDGE_COMMIT` in [images/bridge.Dockerfile](../images/bridge.Dockerfile). WhatsApp refuses the whatsmeow version that commit names, so before you start it, run this in its `whatsapp-bridge` folder with the `WHATSMEOW_COMMIT` from the same file:
+
+```
+go get "go.mau.fi/whatsmeow@<WHATSMEOW_COMMIT>"
+```
+
+Start the bridge, scan its QR code from the phone under Linked devices, then stop it.
 
 1. Stop the bridge and anything else using it on the laptop.
 2. From a checkout, after `npm ci`, with AWS credentials for the account:
