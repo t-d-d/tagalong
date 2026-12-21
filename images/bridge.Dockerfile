@@ -22,7 +22,9 @@ WORKDIR /src/whatsapp-bridge
 # the version. The bridge's own go.mod names one WhatsApp refuses, so this
 # replaces it (#175). Go checks each module it changes against its checksum
 # database. Drop this once BRIDGE_COMMIT names a whatsmeow at least as new.
-ARG WHATSMEOW_COMMIT=a05cc9d48b9a3d75027eacd4715677ccc2ed9d1a
+# whatsmeow's next commit, 494ae5d, stops asking the phone for a message
+# WhatsApp could not deliver, unless the bridge sets a flag it does not set (#176).
+ARG WHATSMEOW_COMMIT=19d61352436f3aeb21ad2cf93c2e3599ac409415
 RUN go get "go.mau.fi/whatsmeow@$WHATSMEOW_COMMIT"
 
 # go-sqlite3 needs cgo. go.sum pins every module.

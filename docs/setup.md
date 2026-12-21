@@ -48,7 +48,7 @@ fields @timestamp, level, event, group, session, why
 
 With governor's hook set up ([bootstrap.md](bootstrap.md), section 7), each alarm also starts a session that reads the logs and files an issue or a pull request. Look there first: it may already name the cause.
 
-- **tagalong-no-heartbeat**: read the last heartbeat's `bridge` field. `waiting-for-device` means no device has been moved yet. `disconnected` or `unreachable` means the bridge cannot reach WhatsApp: read the `bridge/` lines. If they say `Client outdated`, WhatsApp no longer accepts the bridge's client version: set `WHATSMEOW_COMMIT` in `images/bridge.Dockerfile` to a newer whatsmeow commit and deploy. The device stays paired. If they say the device was logged out, pair a new one on a laptop (bootstrap.md, step 5), after removing the old store with ECS Exec: `rm -rf /data/bridge/store`, then restart the task. No lines at all means the task is not running: look at the service's events in the ECS console.
+- **tagalong-no-heartbeat**: read the last heartbeat's `bridge` field. `waiting-for-device` means no device has been moved yet. `disconnected` or `unreachable` means the bridge cannot reach WhatsApp: read the `bridge/` lines. If they say `Client outdated`, WhatsApp no longer accepts the bridge's client version: set `WHATSMEOW_COMMIT` in `images/bridge.Dockerfile` to a newer whatsmeow commit and merge it, which deploys. Read #176 before going past November 2026. The device stays paired. If they say the device was logged out, pair a new one on a laptop (bootstrap.md, step 5), after removing the old store with ECS Exec: `rm -rf /data/bridge/store`, then restart the task. No lines at all means the task is not running: look at the service's events in the ECS console.
 - **tagalong-error-lines** with `login-dead` or `login-missing`: mint a new login (bootstrap.md, step 2). The task picks it up within 10 minutes, with no restart.
 - **tagalong-error-lines** with `login-restored` and `ok: false`: the stored login was read at start, but a file on the volume could not be read or written. The login is not at fault, so do not mint a new one. The line's `error` names the error's class. Find the file with ECS Exec, move it aside or fix its permissions, then restart the task. A half-written `.claude.json` in the task's HOME is not one of these: the task replaces it with a new one and says so in a warn line, `login-config-replaced`.
 - **tagalong-error-lines** with `request-failed`: a session did not start. The line's `why` says what the launcher reported. Run `probe` on a session that did start to check the login and the environment.
@@ -56,7 +56,7 @@ With governor's hook set up ([bootstrap.md](bootstrap.md), section 7), each alar
 
 ## Running it on a laptop
 
-For trying a change against a real device, with the task stopped first (one bridge per device, [one-device.md](constraints/one-device.md)): run the bridge with `WEBHOOK_URL=http://127.0.0.1:8769/whatsapp/webhook`, then
+For trying a change against a real device, with the task stopped first (one bridge per device, [one-device.md](constraints/one-device.md)): run the bridge, with the whatsmeow commit from [bootstrap.md](bootstrap.md), step 5, and `WEBHOOK_URL=http://127.0.0.1:8769/whatsapp/webhook`, then
 
 ```
 BRIDGE_STORE=<the bridge's store> GROUPS_FILE=./groups.json \
