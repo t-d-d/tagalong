@@ -29,6 +29,12 @@ describe("fitness: everything a build fetches is pinned (repo-and-delivery.md)",
     );
   });
 
+  it("builds the bridge with whatsmeow from one commit", () => {
+    const text = readRepoFile("images/bridge.Dockerfile");
+    expect(text).toMatch(/^ARG WHATSMEOW_COMMIT=[0-9a-f]{40}$/mu);
+    expect(text).toContain('go get "go.mau.fi/whatsmeow@$WHATSMEOW_COMMIT"');
+  });
+
   it("installs one version of the Claude Code CLI, which never updates itself (cloud-sessions.md)", () => {
     const text = readRepoFile("images/tagalong.Dockerfile");
     expect(text).toMatch(
