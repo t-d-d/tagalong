@@ -8,7 +8,7 @@
 // its turn ends, without waiting for quiet (#181).
 //
 // Nothing waits in memory: what is waiting is read from the bridge's store,
-// after the time the Claude last heard, so a restart loses no delivery. Only
+// after what the Claude last heard, so a restart loses no delivery. Only
 // the hourly count is in memory, like MAX_PER_HOUR's.
 import { allowed } from "./access.ts";
 import { COMMAND } from "./commands.ts";
@@ -16,7 +16,7 @@ import { errorFields, log } from "./log.ts";
 import { busy } from "./mailbox.ts";
 import { type RequestDeps, unaskedTurn } from "./requests.ts";
 import { threadKey } from "./state.ts";
-import { type MessageRow, timeOf } from "./store.ts";
+import { type MessageRow, hearing, timeOf, upTo } from "./store.ts";
 
 export interface CatchUpInput {
   /** The chat's messages after the Claude last heard, oldest first. */
@@ -116,7 +116,7 @@ export async function catchUp(deps: InterjectDeps): Promise<void> {
     if (busy(session) || (deps.requested.get(key) ?? 0) > 0) continue;
     const now = deps.now();
     const hour = lastHour(deps.interjected, key, now);
-    const { rows } = deps.store.since(chat, thread.heard, 200);
+    const { rows } = deps.store.since(chat, thread, 200);
     const due = catchUpDue({
       rows,
       hour,
@@ -135,10 +135,14 @@ export async function catchUp(deps: InterjectDeps): Promise<void> {
     }
     // Counted before it goes, so one that keeps failing stops at the limit.
     hour.push(now);
-    const last = rows.at(-1);
-    const upTo = last === undefined ? now : timeOf(last.timestamp);
     try {
-      await unaskedTurn(chat, claude, group, { upTo, catchUp: true }, deps);
+      await unaskedTurn(
+        chat,
+        claude,
+        group,
+        { upTo: hearing(thread, rows), catchUp: true },
+        deps,
+      );
       over();
     } catch (error) {
       log.warn("interject-failed", {
@@ -168,7 +172,8 @@ export async function interject(deps: InterjectDeps): Promise<void> {
       const now = deps.now();
       const hour = lastHour(deps.interjected, key, now);
       const on = state.interjecting[key] ?? 0;
-      const from = Math.max(thread?.heard ?? 0, on);
+      const from =
+        thread !== undefined && thread.heard >= on ? thread : upTo(on);
       const { rows } = deps.store.since(group.jid, from, 200);
       const due = interjectDue({
         rows,
@@ -190,14 +195,12 @@ export async function interject(deps: InterjectDeps): Promise<void> {
       deps.capped.delete(key);
       // Counted before it goes, so one that fails is not tried every poll.
       hour.push(now);
-      const last = rows.at(-1);
-      const upTo = last === undefined ? now : timeOf(last.timestamp);
       try {
         await unaskedTurn(
           group.jid,
           claude,
           group,
-          { upTo, catchUp: false },
+          { upTo: hearing(from, rows), catchUp: false },
           deps,
         );
       } catch (error) {
