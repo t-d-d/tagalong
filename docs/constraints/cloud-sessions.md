@@ -144,8 +144,9 @@ result, so nothing has to be scraped or posted back by the session.
 - There is no reminder for a request that is a reaction on an answer, an
   interjecting delivery, a catch-up, a turn that failed or a session that
   ended. Nor is there one for a delivery tagalong never saw in the
-  session, since it may not have arrived, or for an attached session
-  while its Claude is read-only.
+  session, since it may not have arrived, for an attached session while
+  its Claude is read-only, or for a Claude taken out of the chat, even
+  once it is added again.
 - tagalong reacts 👀 to a request as it delivers it, and takes the 👀
   off once no delivery that carries the request still has its turn
   open and no reminder of it is due or has its turn open, whether or not

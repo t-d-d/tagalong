@@ -414,6 +414,8 @@ describe("prompts", () => {
     expect(one).toContain("[m7]");
     expect(one).toContain('\n<whatsapp reply="m7">');
     expect(one).toContain("reaction");
+    // It may have answered between the look and this going in.
+    expect(one).toContain("Leave out any you have answered in tags since");
     expect(reminder(["m7", "m9"])).toContain("[m7], [m9]");
   });
 

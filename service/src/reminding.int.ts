@@ -80,6 +80,18 @@ async function asked(options: Parameters<typeof harness>[0] = {}) {
   return t;
 }
 
+/** Do `work` once, while the next read of a session's events is under way. */
+function duringRead(t: Harness, work: () => unknown) {
+  const { api } = t.app.parts;
+  const read = api.eventsAfter.bind(api);
+  api.eventsAfter = async (...args) => {
+    api.eventsAfter = read;
+    const found = await read(...args);
+    await work();
+    return found;
+  };
+}
+
 const restart = (t: Harness) =>
   createApp(t.env, {
     aws: t.aws,
@@ -258,6 +270,107 @@ describe("reminding a Claude that left a request with nothing in the chat (#182)
     await tick(t);
     expect(followUps(t)).toHaveLength(1);
     expect(reminders(t)).toEqual([]);
+  });
+
+  it("lets a request that comes while it looks at the session go in first", async () => {
+    const t = await asked();
+    does(t, UNTAGGED);
+    t.clock.now += 1000;
+    await t.app.pollOnce();
+    let second: Promise<void> | undefined;
+    duringRead(t, () => {
+      second = says(t, "r2", MEMBER, "@podstow hello?");
+    });
+    await t.app.interjectOnce();
+    await second;
+    expect(followUps(t)).toHaveLength(1);
+    expect(reminders(t)).toEqual([]);
+  });
+
+  it("goes into no session of a Claude taken out of the chat while it looks", async () => {
+    const t = await asked();
+    does(t, UNTAGGED);
+    t.clock.now += 1000;
+    await t.app.pollOnce();
+    duringRead(t, () => says(t, "c1", OWNER, "@claude remove podstow"));
+    await t.app.interjectOnce();
+    expect(followUps(t)).toEqual([]);
+  });
+
+  it("sends none of an old request once its Claude is added to the chat again", async () => {
+    const t = await asked();
+    // Taken out while it works, and its turn ends with nothing in the chat.
+    await says(t, "c1", OWNER, "@claude stop");
+    does(t, UNTAGGED);
+    sessionOf(t).status = "idle";
+    await tick(t);
+    await tick(t, 7 * 24 * 3_600_000);
+    await says(t, "c2", OWNER, "@claude add podstow");
+    await tick(t);
+    await tick(t, 60_000);
+    expect(followUps(t)).toEqual([]);
+    expect(reactions(t).at(-1)).toEqual(["r1", ""]);
+  });
+
+  it("takes the 👀 off a request due a reminder when its Claude is taken out of the chat", async () => {
+    const t = await asked();
+    does(t, UNTAGGED);
+    t.clock.now += 1000;
+    await t.app.pollOnce();
+    await says(t, "c1", OWNER, "@claude remove podstow");
+    await tick(t);
+    expect(followUps(t)).toEqual([]);
+    expect(reactions(t).at(-1)).toEqual(["r1", ""]);
+  });
+
+  it("tells the chat of a request still waiting when the next one finds the session deleted, and reads it no more", async () => {
+    const t = await asked();
+    does(t, [assistant("Looking.")]);
+    await tick(t);
+    t.api.sessions.delete(SESSION);
+    t.fake.followUps.set(SESSION, "archived");
+    t.fake.launches.push(SECOND);
+    running(t, SECOND);
+    await says(t, "r2", MEMBER, "@podstow well?");
+    await tick(t);
+    await tick(t);
+    // Only its dialogue, for the next session, was looked for.
+    expect(
+      t.lines.filter((line) => line.event === "session-poll-failed"),
+    ).toHaveLength(1);
+    expect(t.bridge.sent).toEqual([
+      expect.objectContaining({ quoted_message_id: "r1" }),
+    ]);
+    expect(posts(t)[0]).toContain("without a reply");
+    expect(reactions(t).at(-1)).toEqual(["r1", ""]);
+    expect(t.app.parts.state.state.sessions[SECOND]?.waiting).toBe(true);
+  });
+
+  it("tells the chat when the session was deleted before its reminder", async () => {
+    const t = await asked();
+    does(t, UNTAGGED);
+    t.clock.now += 1000;
+    await t.app.pollOnce();
+    t.api.sessions.delete(SESSION);
+    await t.app.interjectOnce();
+    await tick(t);
+    expect(followUps(t)).toEqual([]);
+    expect(t.bridge.sent).toEqual([
+      expect.objectContaining({ quoted_message_id: "r1" }),
+    ]);
+    expect(reactions(t).at(-1)).toEqual(["r1", ""]);
+  });
+
+  it("sends none for an answer that was posted but could not be remembered", async () => {
+    const t = await asked();
+    does(t, answer("It fails on lint."));
+    t.app.parts.store.sentId = () => {
+      throw new Error("database is locked");
+    };
+    await tick(t);
+    expect(posts(t)).toEqual(["*podstow:* It fails on lint."]);
+    expect(reminders(t)).toEqual([]);
+    expect(reactions(t).at(-1)).toEqual(["r1", ""]);
   });
 
   it("sends none for a reaction on an answer", async () => {

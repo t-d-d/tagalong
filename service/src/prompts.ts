@@ -204,6 +204,7 @@ export const reminder = (labels: string[]): string =>
   `Nothing has reached the chat from you since you were asked in ${labels.map((label) => `[${label}]`).join(", ")}, so whoever asked is still waiting. Answer each now in tags, such as:
 <whatsapp reply="${labels[0] ?? ""}">Your answer.</whatsapp>
 If one emoji says it all, put that alone in the tags, as a reaction on the line.
+Leave out any you have answered in tags since: an answer outside them does not count.
 ${TAG_RULE}
 `;
 

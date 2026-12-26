@@ -10,7 +10,7 @@ import type { Bridge, Quote } from "./bridge.ts";
 import { type ClaudeApi, type Payload, textOf } from "./claude-api.ts";
 import { sessionLink, toWhatsApp } from "./format.ts";
 import type { GroupsStore } from "./groups.ts";
-import { errorFields, log } from "./log.ts";
+import { HttpError, errorFields, log } from "./log.ts";
 import {
   type Post,
   answering,
@@ -149,13 +149,64 @@ async function end(
   await lookAway(session.chat, answers.flatMap(asksIn), deps);
 }
 
+type FinishDeps = Pick<RelayDeps, "bridge" | "state" | "store" | "asking">;
+
+/** A session is over: it is read no more, and whoever still waits on it is told what became of it. */
+async function finish(
+  id: string,
+  session: SessionState,
+  what: string,
+  deps: FinishDeps,
+): Promise<void> {
+  session.waiting = false;
+  // One due a reminder is told of too: nothing can remind the Claude now.
+  const left = session.deliveries.filter(waitedOn);
+  for (const delivery of left)
+    Object.assign(delivery, { answered: true, remind: false });
+  const told = left.filter((delivery) => !delivery.interjecting);
+  if (told.length > 0)
+    await notice(
+      id,
+      session,
+      `⚠️ The session ${what} without a reply.`,
+      told,
+      deps,
+    );
+  await lookAway(session.chat, left.flatMap(asksIn), deps);
+}
+
+/**
+ * The CLI or the sessions API found a session gone. If someone still waits on
+ * it, it is read once more, which posts what it left and tells them. One that
+ * was deleted can never be read, so they are told here.
+ */
+export async function gone(
+  id: string,
+  session: SessionState,
+  deps: FinishDeps & Pick<RelayDeps, "api">,
+): Promise<void> {
+  session.waiting = busy(session);
+  if (!session.waiting) return;
+  try {
+    await deps.api.record(id);
+  } catch (error) {
+    // Any other failure may pass, so the next read looks again.
+    if (!(error instanceof HttpError) || error.status !== 404) return;
+    try {
+      await finish(id, session, "was deleted", deps);
+    } catch (failed) {
+      log.warn("bridge-unreachable", errorFields(failed));
+    }
+  }
+}
+
 /** tagalong's own word on these deliveries, under the Claude's name, as a reply to the latest ask. */
 async function notice(
   id: string,
   session: SessionState,
   text: string,
   deliveries: Delivery[],
-  deps: RelayDeps,
+  deps: Pick<RelayDeps, "bridge" | "state" | "store">,
 ): Promise<void> {
   const message = answerText(session.claude, text);
   await deps.bridge.send(session.chat, message, latestAsk(deliveries));
@@ -203,21 +254,12 @@ async function look(
   // A turn that ended with no result.
   if (ended || status === "idle") turnOver(session);
   if (ended) {
-    session.waiting = false;
-    // One due a reminder is told of too: nothing can remind the Claude now.
-    const left = session.deliveries.filter(waitedOn);
-    for (const delivery of left)
-      Object.assign(delivery, { answered: true, remind: false });
-    const told = left.filter((delivery) => !delivery.interjecting);
-    if (told.length > 0)
-      await notice(
-        id,
-        session,
-        `⚠️ The session ${status === "failed" ? "failed" : "was archived"} without a reply.`,
-        told,
-        deps,
-      );
-    await lookAway(session.chat, left.flatMap(asksIn), deps);
+    await finish(
+      id,
+      session,
+      status === "failed" ? "failed" : "was archived",
+      deps,
+    );
     return;
   }
   if (status === "idle") {
@@ -291,16 +333,17 @@ async function postTagged(
   const { posts, unclosed } = forChat(text);
   if (unclosed) log.warn("session-unclosed-tag", { session: id });
   let posted = false;
-  let reached = false;
+  // The requests that were due a reminder until one of these reached the chat.
+  const told: Quote[] = [];
   for (const each of posts) {
     try {
-      if (await say(id, session, each, deps)) reached = true;
+      await say(id, session, each, told, deps);
       posted = true;
     } catch (error) {
       log.warn("bridge-unreachable", errorFields(error));
     }
   }
-  if (reached) await lookAway(session.chat, spoke(session), deps);
+  await lookAway(session.chat, told, deps);
   if (!posted || deps.files === undefined || session.link === null) return;
   // What the session uploaded with its link since its last message was posted.
   await sendUploads(session.chat, session.link, {
@@ -311,15 +354,17 @@ async function postTagged(
 
 /**
  * One tagged message: a reaction on the line it replies to for one emoji,
- * otherwise a message, a reply to that line while the chat knows it. Whether
- * anything reached the chat.
+ * otherwise a message, a reply to that line while the chat knows it. Once it
+ * reaches the chat, whatever fails after, no request the Claude had is due a
+ * reminder: those that were go in `told`.
  */
 async function say(
   id: string,
   session: SessionState,
   post: Post,
+  told: Quote[],
   deps: RelayDeps,
-): Promise<boolean> {
+): Promise<void> {
   const line =
     post.reply === undefined
       ? undefined
@@ -333,20 +378,21 @@ async function say(
         };
   if (post.kind === "reaction" && target !== undefined) {
     await deps.bridge.react(session.chat, target, post.text);
+    told.push(...spoke(session));
     // It replaces tagalong's 👀, if the message had one.
     unsee(deps.state.state, session.chat, target.id);
     log.info("session-relayed", { session: id, reaction: true });
-    return true;
+    return;
   }
   const words = toWhatsApp(post.text);
   const message = words === "" ? "" : answerText(session.claude, words);
   if (message !== "") {
     await deps.bridge.send(session.chat, message, target);
     session.posted = true;
+    told.push(...spoke(session));
     remember(deps.state.state, deps.store, session.chat, message, id);
   }
   log.info("session-relayed", { session: id, chars: message.length });
-  return message !== "";
 }
 
 let polling = false;

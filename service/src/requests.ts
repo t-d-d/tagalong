@@ -23,7 +23,7 @@ import {
   versionOf,
 } from "./groups.ts";
 import { errorFields, log } from "./log.ts";
-import { busy, deliveryOf, labelFor } from "./mailbox.ts";
+import { deliveryOf, labelFor } from "./mailbox.ts";
 import type { People } from "./people.ts";
 import {
   ANSWER,
@@ -37,7 +37,7 @@ import {
   setToInterject,
 } from "./prompts.ts";
 import { OUTGOING, keepLink, newLinkId } from "./outgoing.ts";
-import { lookAway } from "./relay.ts";
+import { gone, lookAway } from "./relay.ts";
 import { sessionFor } from "./replies.ts";
 import type { Serial } from "./run.ts";
 import {
@@ -675,10 +675,9 @@ async function deliver(
     // with the conversation carried over.
     log.info("session-gone", { session: id, claude: claude.name });
     drop();
-    // Read once more if someone still waits on it, so they are told.
-    existing.waiting = busy(existing);
     // The owner chose that session, so tagalong puts none in its place (#23).
     if (existing.attached) {
+      await gone(id, existing, deps);
       deps.state.save();
       if (request !== null)
         await deps.bridge.send(
@@ -689,6 +688,8 @@ async function deliver(
       return;
     }
     thread.carry = id;
+    // Whoever still waits on the old one is told.
+    await gone(id, existing, deps);
     // Kept, so the session that starts once it is defined again carries it.
     deps.state.save();
     if (await environmentGone()) return;

@@ -8,10 +8,10 @@
 // neither loses a reminder nor sends it twice.
 import { textOf } from "./claude-api.ts";
 import type { InterjectDeps } from "./interjecting.ts";
-import { errorFields, log } from "./log.ts";
+import { HttpError, errorFields, log } from "./log.ts";
 import { asksIn, deliveryOf, forChat, labelFor, owed } from "./mailbox.ts";
 import { reminder } from "./prompts.ts";
-import { lookAway } from "./relay.ts";
+import { gone, lookAway } from "./relay.ts";
 import { readWriteNow } from "./requests.ts";
 import { type SessionState, threadKey } from "./state.ts";
 
@@ -19,6 +19,37 @@ export interface RemindDeps extends InterjectDeps {
   /** Sessions being read now: what they posted is not all noted yet (relay.ts). */
   reading: Set<string>;
 }
+
+const inChat = ({ chat, claude }: SessionState, deps: RemindDeps): boolean =>
+  deps.groups.config.groups.get(chat)?.claudes.includes(claude) === true;
+
+/**
+ * A Claude taken out of the chat is reminded of nothing it was asked before,
+ * even once it is added again: nobody waits on that by then.
+ */
+async function drop(session: SessionState, deps: RemindDeps): Promise<void> {
+  const left = session.deliveries.filter((delivery) => delivery.remind);
+  if (left.length === 0) return;
+  const asks = left.filter(owed).flatMap(asksIn);
+  for (const delivery of left) delivery.remind = false;
+  await lookAway(session.chat, asks, deps);
+  deps.state.save();
+}
+
+/**
+ * Whether a reminder may go into this session now: one is due, no delivery to
+ * it is open or waiting to go in, and its Claude is still in the chat.
+ */
+const ready = (session: SessionState, deps: RemindDeps): boolean => {
+  const { chat, claude } = session;
+  return (
+    session.waiting &&
+    session.deliveries.some(owed) &&
+    session.deliveries.every((delivery) => delivery.answered) &&
+    (deps.requested.get(threadKey(chat, claude)) ?? 0) === 0 &&
+    inChat(session, deps)
+  );
+};
 
 /**
  * Remind each Claude of the requests its turns left with nothing in the chat,
@@ -29,17 +60,9 @@ export interface RemindDeps extends InterjectDeps {
 export async function remind(deps: RemindDeps): Promise<void> {
   if (deps.env.DRY_RUN) return;
   for (const [id, session] of Object.entries(deps.state.state.sessions)) {
-    const { chat, claude } = session;
-    if (
-      !session.waiting ||
-      !session.deliveries.some(owed) ||
-      session.deliveries.some((delivery) => !delivery.answered) ||
-      deps.reading.has(id) ||
-      (deps.requested.get(threadKey(chat, claude)) ?? 0) > 0 ||
-      // Sessions of a Claude no longer in the chat are left alone.
-      deps.groups.config.groups.get(chat)?.claudes.includes(claude) !== true
-    )
-      continue;
+    if (deps.reading.has(id)) continue;
+    if (!inChat(session, deps)) await drop(session, deps);
+    if (!ready(session, deps)) continue;
     // The relay leaves it alone until the reminder is in.
     deps.sending.add(id);
     try {
@@ -47,9 +70,14 @@ export async function remind(deps: RemindDeps): Promise<void> {
     } catch (error) {
       log.warn("session-remind-failed", {
         session: id,
-        claude,
+        claude: session.claude,
         ...errorFields(error),
       });
+      // Deleted, perhaps, so nothing can remind it.
+      if (error instanceof HttpError && error.status === 404) {
+        await gone(id, session, deps);
+        deps.state.save();
+      }
     } finally {
       deps.sending.delete(id);
     }
@@ -74,6 +102,8 @@ async function remindOne(
     session.readAt = 0;
     return;
   }
+  // A request may have come, or a command taken the Claude out, meanwhile.
+  if (!ready(session, deps)) return;
   const due = session.deliveries.filter(owed);
   const asks = due.flatMap(asksIn);
   // Before it goes, so no request is reminded about twice: a send that fails
@@ -95,9 +125,11 @@ async function remindOne(
   deps.state.save();
   try {
     const sent = await deps.cli.run(() => deps.cloud.send(id, text));
-    // The next read finds that the session ended, and tells the chat.
-    if (sent === "gone") log.info("session-gone", { session: id, claude });
-    else
+    if (sent === "gone") {
+      log.info("session-gone", { session: id, claude });
+      await gone(id, session, deps);
+      deps.state.save();
+    } else
       log.info("session-reminded", {
         session: id,
         claude,
