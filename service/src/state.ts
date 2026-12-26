@@ -76,8 +76,8 @@ const sessionSchema = z.preprocess(
     idle: z.number().default(0),
     readAt: z.number().default(0),
     // Whether the turn it is in has posted a message in the chat, and whether
-    // one that did has ended since anything was last delivered, so what was
-    // said meanwhile may be due (catchUp in interjecting.ts).
+    // one that did has ended with something perhaps still unheard, so a
+    // catch-up may be due (catchUp in interjecting.ts).
     posted: z.boolean().default(false),
     catchUp: z.boolean().default(false),
   }),

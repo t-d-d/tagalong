@@ -410,12 +410,26 @@ async function deliver(
   // What the Claude has heard after this: for a request, everything said up to
   // now, since more can be said while it waits to go in, and is told too.
   const latest = deps.store.recent(chat, 1).at(-1);
-  const at =
+  const picked =
     unasked?.upTo ??
     Math.max(
       row === undefined ? now : timeOf(row.timestamp),
       latest === undefined ? 0 : timeOf(latest.timestamp),
     );
+  let at = picked;
+  // For a request, moved on as its text is written: more can be said while its
+  // files are fetched or a gone session is found. It stops before a file sent
+  // since its own were picked, which goes with a later delivery.
+  const moveOn = () => {
+    if (unasked !== undefined) return;
+    const { rows } = deps.store.since(chat, picked, 200);
+    const file = rows.find((each) => !each.isFromMe && each.mediaType !== "");
+    const before = file === undefined ? Infinity : timeOf(file.timestamp);
+    at = rows
+      .map((each) => timeOf(each.timestamp))
+      .filter((time) => time < before)
+      .reduce((last, time) => Math.max(last, time), picked);
+  };
   // The CLI starts a session whose environment is not in the list in another
   // one, so a Claude whose environment is gone starts nothing (#22).
   const environmentGone = async (): Promise<boolean> => {
@@ -460,15 +474,22 @@ async function deliver(
   if (existing === undefined && (await environmentGone())) return;
   const label = (message: { id: string; sender: string }) =>
     labelFor(deps.state.state, chat, message);
-  const lines = {
-    store: deps.store,
-    people: deps.people,
-    config: deps.groups.config,
-    group,
-    claude: claude.name,
-    except: request?.id ?? "",
-    upTo: at,
-    label,
+  const said = (after: number, limit: number): string => {
+    moveOn();
+    return conversation(
+      {
+        store: deps.store,
+        people: deps.people,
+        config: deps.groups.config,
+        group,
+        claude: claude.name,
+        except: request?.id ?? "",
+        upTo: at,
+        label,
+      },
+      after,
+      limit,
+    );
   };
   // Labelled once the lines before it are, so labels run in order.
   const ask: Ask | undefined =
@@ -506,12 +527,23 @@ async function deliver(
           await heardFiles(
             chat,
             claude.name,
-            Math.max(thread.heard, deps.state.state.interjecting[key] ?? 0),
+            // One set to interject hears from then on, but a catch-up tells
+            // all it missed, as its lines do.
+            catchUp
+              ? thread.heard
+              : Math.max(thread.heard, deps.state.state.interjecting[key] ?? 0),
             at,
             deps,
           ),
         )
       : [];
+  // A post from a session let go of while the files were fetched causes no
+  // catch-up (cloud-sessions.md).
+  if (
+    catchUp &&
+    (thread.session === null || deps.state.state.threads[key] !== thread)
+  )
+    return;
   const fileCount = ask?.files.length ?? heard.length;
   const labelAsk = () => {
     if (ask !== undefined && request !== null) ask.label = label(request);
@@ -534,8 +566,8 @@ async function deliver(
       nudged: false,
       idle: 0,
       readAt: 0,
-      // It has now heard what was said.
-      catchUp: false,
+      // It has now heard what was said, but for anything said while this went in.
+      catchUp: session.catchUp && deps.store.since(chat, at, 1).rows.length > 0,
     });
     if (link.kept !== null) {
       session.link = link.kept;
@@ -572,9 +604,9 @@ async function deliver(
     // An attached session's first delivery briefs it, as a new session's does.
     const brief = existing.attached && !existing.tags;
     // Everything said since this Claude's last message, not only the last few.
-    const said = brief
-      ? conversation(lines, 0, deps.env.HISTORY)
-      : conversation(lines, thread.heard, deps.env.HISTORY * 3);
+    const lines = brief
+      ? said(0, deps.env.HISTORY)
+      : said(thread.heard, deps.env.HISTORY * 3);
     labelAsk();
     const kept = await linkFor(existing.link);
     const told = tell(kept);
@@ -583,10 +615,10 @@ async function deliver(
           ...opening,
           attached: true,
           carried: "",
-          conversation: said,
+          conversation: lines,
           ask: told,
         })
-      : followUp(claude.name, said, told, {
+      : followUp(claude.name, lines, told, {
           interjecting: setTo,
           files: heard,
           catchUp,
@@ -659,10 +691,10 @@ async function deliver(
   // dialogue and everything said since; otherwise the last messages here.
   const carried =
     thread.carry === null ? "" : await dialogueOf(thread.carry, deps.api);
-  const said =
+  const lines =
     carried === ""
-      ? conversation(lines, 0, deps.env.HISTORY)
-      : conversation(lines, thread.heard, deps.env.HISTORY * 3);
+      ? said(0, deps.env.HISTORY)
+      : said(thread.heard, deps.env.HISTORY * 3);
   labelAsk();
   // A session that carries on a conversation takes over its link, which the
   // carried dialogue shows; either way the first prompt gives it.
@@ -677,7 +709,7 @@ async function deliver(
   const prompt = firstPrompt({
     ...opening,
     carried,
-    conversation: said,
+    conversation: lines,
     ask: told,
   });
   const name =

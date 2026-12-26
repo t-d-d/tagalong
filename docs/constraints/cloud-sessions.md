@@ -124,7 +124,8 @@ result, so nothing has to be scraped or posted back by the session.
 - What a Claude has heard moves on, with each request, to the latest
   message in the chat as the request goes in, not to the request itself.
   What was said while a request waited goes in with it, and is not given
-  again. An interjecting delivery or a catch-up carries nothing sent
+  again. It stops before a file sent after the request's own files were
+  picked, so that file goes with a later delivery. An interjecting delivery or a catch-up carries nothing sent
   after the latest message it was started with.
 - tagalong reacts 👀 to a request as it delivers it, and takes the 👀
   off once no delivery that carries the request still has its turn

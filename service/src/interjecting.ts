@@ -90,12 +90,14 @@ export interface InterjectDeps extends RequestDeps {
  */
 export async function catchUp(deps: InterjectDeps): Promise<void> {
   if (deps.env.DRY_RUN) return;
-  const { config } = deps.groups;
-  const { state } = deps.state;
-  for (const [key, thread] of Object.entries(state.threads)) {
+  for (const key of Object.keys(deps.state.state.threads)) {
+    // Read for each: a command may have changed them while the last one went in.
+    const { config } = deps.groups;
+    const { state } = deps.state;
+    const thread = state.threads[key];
     const session =
-      thread.session === null ? undefined : state.sessions[thread.session];
-    if (session?.catchUp !== true) continue;
+      thread?.session == null ? undefined : state.sessions[thread.session];
+    if (thread === undefined || session?.catchUp !== true) continue;
     const { chat, claude: name } = session;
     const over = () => {
       session.catchUp = false;

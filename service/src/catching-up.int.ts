@@ -405,6 +405,117 @@ describe("catching up just after a post (#181)", () => {
     expect(t.fake.calls).toHaveLength(1);
   });
 
+  it("starts nothing for a session fresh let go of while the catch-up's files are fetched", async () => {
+    const t = await asked({ env: { ATTACHMENTS_BUCKET: "files" } });
+    t.bridge.media.set("v1", {
+      filename: "audio_1.ogg",
+      bytes: Buffer.from("ogg bytes"),
+    });
+    stores(t, "v1", MEMBER, "", "audio");
+    does(t, answer("Planned for Friday."));
+    t.clock.now += 1000;
+    await t.app.pollOnce();
+    t.fake.launches.push(SECOND);
+    const looking = t.app.interjectOnce();
+    await new Promise((resolve) => setImmediate(resolve));
+    const thread = Object.values(t.app.parts.state.state.threads)[0];
+    if (thread === undefined) throw new Error("no thread");
+    thread.session = null;
+    await looking;
+    expect(t.fake.calls).toHaveLength(1);
+  });
+
+  it("gives nothing to a Claude taken out of the chat while another's catch-up went in", async () => {
+    const t = (h = await harness());
+    t.fake.launches.push(SESSION, SECOND);
+    for (const id of [SESSION, SECOND])
+      t.api.sessions.set(id, {
+        status: "running",
+        environmentId: "env_fake1",
+        events: [],
+        replies: [answer("Friday.")],
+      });
+    await says(t, "r1", MEMBER, "@podstow @brainstorm pick a day");
+    await says(t, "m1", MEMBER, "actually make it Monday");
+    const { onDeliver } = t.fake;
+    t.fake.onDeliver = (id, text) => {
+      onDeliver(id, text);
+      t.app.parts.groups.update((file) => ({
+        ...file,
+        groups: {
+          [GROUP]: {
+            label: "Side projects",
+            claudes: { podstow: { members: [MEMBER] } },
+          },
+        },
+      }));
+    };
+    await tick(t);
+    expect(followUps(t)).toHaveLength(1);
+  });
+
+  it("gives an interjecting Claude a file sent after it was asked and before it was set to interject", async () => {
+    const t = await asked({ env: { ATTACHMENTS_BUCKET: "files" } });
+    t.bridge.media.set("v1", {
+      filename: "audio_1.ogg",
+      bytes: Buffer.from("ogg bytes"),
+    });
+    stores(t, "v1", MEMBER, "", "audio");
+    await says(t, "c1", OWNER, "@claude interject podstow on");
+    does(t, answer("Planned for Friday."));
+    await tick(t);
+    expect(followUps(t).at(-1)).toContain(NOTE);
+    expect(followUps(t).at(-1)).toContain("audio_1.ogg");
+  });
+
+  it("goes after a request's turn with what was said while that request went in", async () => {
+    const t = await asked();
+    does(t, answer("Planned for Friday."));
+    t.clock.now += 1000;
+    await t.app.pollOnce();
+    const { onDeliver } = t.fake;
+    t.fake.onDeliver = (id, text) => {
+      onDeliver(id, text);
+      t.fake.onDeliver = onDeliver;
+      stores(t, "m2", MEMBER, "said as it went in");
+    };
+    await says(t, "r2", MEMBER, "@podstow and book a room");
+    expect(followUps(t)[0]).not.toContain("said as it went in");
+    does(t, PASSES);
+    await tick(t);
+    expect(followUps(t)).toHaveLength(2);
+    expect(followUps(t)[1]).toContain("said as it went in");
+  });
+
+  it("gives a request what was said while its files were fetched, but leaves a file sent meanwhile for later", async () => {
+    const t = await asked({ env: { ATTACHMENTS_BUCKET: "files" } });
+    does(t, PASSES);
+    await tick(t);
+    for (const [id, bytes] of [
+      ["v1", "first note"],
+      ["v2", "second note"],
+    ] as const)
+      t.bridge.media.set(id, {
+        filename: `${id}.ogg`,
+        bytes: Buffer.from(bytes),
+      });
+    stores(t, "v1", MEMBER, "", "audio");
+    t.aws.transcribe = () => {
+      t.aws.transcribe = () => Promise.resolve("and a projector");
+      stores(t, "m1", MEMBER, "actually make it Monday");
+      stores(t, "v2", MEMBER, "", "audio");
+      return Promise.resolve("book the big room");
+    };
+    await says(t, "r2", MEMBER, "@podstow and book a room");
+    expect(followUps(t)[0]).toContain("actually make it Monday");
+    expect(followUps(t)[0]?.match(/\[audio\]/gu)).toHaveLength(1);
+    does(t, answer("Booked."));
+    await tick(t);
+    expect(followUps(t)).toHaveLength(2);
+    expect(followUps(t)[1]).toContain("v2.ogg");
+    expect(followUps(t)[1]).not.toContain("actually make it Monday");
+  });
+
   it("neither loses nor repeats it over a restart between the post and the catch-up", async () => {
     const t = await asked();
     await says(t, "m1", MEMBER, "actually make it Monday");
