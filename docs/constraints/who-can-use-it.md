@@ -84,7 +84,9 @@ there and who may ask them.
   instruction, and that a line from someone who may not ask it never
   is, whatever it says.
 - At most MAX_PER_HOUR turns start or continue a session in an hour,
-  counting each Claude asked.
+  counting each Claude asked. A reminder of a request left with nothing
+  in the chat (cloud-sessions.md) does not count: each request gets at
+  most one.
 - Everyone who may ask a Claude with an attached session can reach what
   that session can, its connectors included. tagalong sets no permission
   mode in it, so only a read-write Claude may have one, and it is given
@@ -135,3 +137,6 @@ December 2026, at the owner's request (#23).
 A Claude is given what it missed just after it posts since the same day,
 at the owner's request (#181). An interjecting delivery is still never
 started by what a session does by itself (#92).
+A Claude is reminded once of a request it left with nothing in the chat,
+outside the hourly limits, since the same day, at the owner's request
+(#182).

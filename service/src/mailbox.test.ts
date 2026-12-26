@@ -1,12 +1,16 @@
 import { describe, expect, it } from "vitest";
 import {
   answering,
+  asksIn,
   busy,
+  close,
   deliveryOf,
   heard,
   labelFor,
   forChat,
   messageFor,
+  owed,
+  spoke,
   tagged,
 } from "./mailbox.ts";
 import { type SessionState, emptyState } from "./state.ts";
@@ -81,6 +85,54 @@ describe("deliveries", () => {
     s.deliveries.pop();
     for (const delivery of s.deliveries) delivery.answered = true;
     expect(busy(s)).toBe(false);
+  });
+});
+
+describe("a request still owed a word (#182)", () => {
+  const asked = () => {
+    const s = session();
+    const delivery = deliveryOf("one", ask, 1, { remind: true });
+    s.deliveries.push(delivery);
+    return { s, delivery };
+  };
+
+  it("is owed one once its turn is over with nothing posted since it was heard, and keeps the session busy", () => {
+    const { s, delivery } = asked();
+    heard(s, "u1", "one");
+    expect(owed(delivery)).toBe(false);
+    close(delivery);
+    expect(owed(delivery)).toBe(true);
+    expect(busy(s)).toBe(true);
+    expect(spoke(s)).toEqual([ask]);
+    expect(owed(delivery)).toBe(false);
+    expect(busy(s)).toBe(false);
+  });
+
+  it("is owed none when the Claude posted after it, and still when it posted before", () => {
+    const { s, delivery } = asked();
+    // Not in the session yet, so this was written before it.
+    expect(spoke(s)).toEqual([]);
+    heard(s, "u1", "one");
+    expect(delivery.remind).toBe(true);
+    expect(spoke(s)).toEqual([]);
+    close(delivery);
+    expect(owed(delivery)).toBe(false);
+  });
+
+  it("is owed none when it was never seen in the session", () => {
+    const { s, delivery } = asked();
+    close(delivery);
+    heard(s, "u1", "one");
+    expect(owed(delivery)).toBe(false);
+  });
+
+  it("is waited on by a reminder as by its own delivery", () => {
+    const { delivery } = asked();
+    const other = { ...ask, id: "r2" };
+    expect(asksIn(delivery)).toEqual([ask]);
+    expect(
+      asksIn(deliveryOf("two", null, 2, { reminds: [ask, other] })),
+    ).toEqual([ask, other]);
   });
 });
 

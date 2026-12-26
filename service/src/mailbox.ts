@@ -49,7 +49,7 @@ export const deliveryOf = (
   text: string,
   ask: Quote | null,
   at: number,
-  interjecting = false,
+  more: Partial<Pick<Delivery, "interjecting" | "remind" | "reminds">> = {},
 ): Delivery => ({
   uuid: null,
   key: keyOf(text),
@@ -57,8 +57,46 @@ export const deliveryOf = (
   at,
   answered: false,
   started: false,
-  interjecting,
+  interjecting: false,
+  remind: false,
+  reminds: [],
+  ...more,
 });
+
+/** The requests a delivery carries: its own, or those a reminder is about. */
+export const asksIn = (delivery: Delivery): Quote[] =>
+  delivery.ask === null ? delivery.reminds : [delivery.ask];
+
+/**
+ * A delivery's turn is over. One never seen in the session gets no reminder:
+ * it may not have arrived, and what was posted since cannot be told.
+ */
+export function close(delivery: Delivery): void {
+  delivery.answered = true;
+  if (delivery.uuid === null) delivery.remind = false;
+}
+
+/** Whether a delivery's turn left its request with nothing in the chat, and the Claude is still to be reminded (reminding.ts). */
+export const owed = (delivery: Delivery): boolean =>
+  delivery.answered && delivery.remind;
+
+/** Whether somebody still waits on a delivery: its turn is open, or a reminder is due. */
+export const waitedOn = (delivery: Delivery): boolean =>
+  !delivery.answered || owed(delivery);
+
+/**
+ * The Claude posted or reacted in the chat, so no request it had by then gets
+ * a reminder. Returns those that were due one, which nobody waits on now.
+ */
+export function spoke(session: SessionState): Quote[] {
+  // One not seen in the session yet went in after this was written.
+  const had = session.deliveries.filter(
+    (delivery) => delivery.remind && delivery.uuid !== null,
+  );
+  const due = had.filter(owed).flatMap(asksIn);
+  for (const delivery of had) delivery.remind = false;
+  return due;
+}
 
 /** Note the uuid of a user event in the session that is one of tagalong's deliveries. */
 export function heard(session: SessionState, uuid: string, text: string): void {
@@ -90,9 +128,9 @@ export function answering(
   return legacy.length > 0 ? legacy : null;
 }
 
-/** A session is busy while a delivery's turn is open (relay.ts). */
+/** A session is busy while a delivery's turn is open (relay.ts), or a reminder is due. */
 export const busy = (session: SessionState): boolean =>
-  session.deliveries.some((delivery) => !delivery.answered);
+  session.deliveries.some(waitedOn);
 
 // Sticky, so an opening tag is matched only where a line starts.
 const OPEN = /<whatsapp(?:\s+reply\s*=\s*"\[?(m\d+)\]?")?\s*>/uy;

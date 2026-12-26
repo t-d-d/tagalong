@@ -63,7 +63,9 @@ result, so nothing has to be scraped or posted back by the session.
   session itself, governor, or someone in the Claude app. Text outside
   the tags is never posted, and there is no pass word.
   A session started before these rules is told them once, with its
-  next delivery.
+  next delivery. Every delivery to a running session, with a request or
+  without, repeats the rule in one line, since a session long at work
+  can lose it.
 - Each pair is one WhatsApp message, posted when tagalong reads it, in
   the order written, with its line breaks kept. One message from the
   Claude can hold several pairs. A pair opens and closes within one
@@ -127,11 +129,30 @@ result, so nothing has to be scraped or posted back by the session.
   again. It stops before a file sent after the request's own files were
   picked, so that file goes with a later delivery. An interjecting delivery or a catch-up carries nothing sent
   after the latest message it was started with.
+- When a turn that took a request has ended and the Claude has posted no
+  message and put no reaction in the chat since that request was
+  delivered, tagalong sends one reminder into the session. It names each
+  line still waiting by its label, says nothing reached the chat, and
+  asks for the answer in tags. Requests left by one turn or several share
+  one reminder, and each is reminded about at most once, over a restart
+  too, so one that failed to send is not tried again. It waits while
+  another delivery to the session is open or waiting, and is dropped if
+  the Claude posts or reacts first. Interjecting deliveries and catch-ups
+  wait for it. It counts toward no hourly limit and does not move on what
+  the Claude has heard. A session that update or fresh replaced gets one
+  too, since its open turn is still answered.
+- There is no reminder for a request that is a reaction on an answer, an
+  interjecting delivery, a catch-up, a turn that failed or a session that
+  ended. Nor is there one for a delivery tagalong never saw in the
+  session, since it may not have arrived, for an attached session while
+  its Claude is read-only, or for a Claude taken out of the chat, even
+  once it is added again.
 - tagalong reacts 👀 to a request as it delivers it, and takes the 👀
   off once no delivery that carries the request still has its turn
-  open, whether or not the Claude posted anything. A Claude's
-  own reaction on the request replaces the 👀 and is left alone. A turn
-  that took a request and fails gets tagalong's notice.
+  open and no reminder of it is due or has its turn open, whether or not
+  the Claude posted anything. A Claude's own reaction on the request
+  replaces the 👀 and is left alone. A turn that took a request, or a
+  reminder of one, and fails gets tagalong's notice.
 - A reaction cannot be quoted or reacted to, so for a request that is a
   reaction on a Claude's answer, the answer stands in for the request:
   the 👀 or ⏳ goes on it, and its label stands for the answer, so the
@@ -189,4 +210,7 @@ line and outside code, so a tag a Claude quotes or shows is not
 posted, since the same day, at the owner's request (#96).
 An owner can attach a session they started since 26 December 2026, at the
 owner's request (#23). A turn that posted is followed by a catch-up
-since the same day, at the owner's request (#181).
+since the same day, at the owner's request (#181). Every delivery to a
+running session repeats the tag rule, and a request left with nothing in
+the chat is reminded about once and keeps its 👀 until then, since the
+same day, at the owner's request (#182).
