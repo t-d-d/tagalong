@@ -94,6 +94,8 @@ describe("state.json on disk", () => {
           answered: false,
           started: false,
           interjecting: false,
+          remind: false,
+          reminds: [],
         },
       ],
       link: { id: "Zk3q9xT0aB4mN7pR2sV5wY8c", given: 1, sent: ["k1"] },
@@ -145,6 +147,8 @@ describe("state.json on disk", () => {
         answered: false,
         started: false,
         interjecting: false,
+        remind: false,
+        reminds: [],
       },
     ]);
     // Nor was it told that only tagged text is posted (#92).
@@ -187,6 +191,8 @@ describe("state.json on disk", () => {
         answered: true,
         started: false,
         interjecting: false,
+        remind: false,
+        reminds: [],
       },
     ]);
     // It gets a link with its next delivery.

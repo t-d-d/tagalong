@@ -6,6 +6,7 @@ import {
   filesSection,
   firstPrompt,
   followUp,
+  reminder,
   setToInterject,
 } from "./prompts.ts";
 
@@ -215,7 +216,8 @@ describe("prompts", () => {
     ).toBe(
       '[m7] Ollie asks you, @podstow, replying to @brainstorm: "Three options.":\n@podstow why?\n' +
         filesSection([file]) +
-        "You are not set to interject in this chat now: post only replies to the lines that asked you.\n",
+        "You are not set to interject in this chat now: post only replies to the lines that asked you.\n" +
+        "Only text inside <whatsapp> tags, each opening tag at the start of a line, reaches the chat.\n",
     );
     expect(followUp("podstow", "[m6] 10-18 18:00 Sam: hm", ask, OFF)).toMatch(
       /^Said in the chat since you last heard from it:\n\[m6\] 10-18 18:00 Sam: hm\n\n\[m7\] Ollie asks you/u,
@@ -362,7 +364,7 @@ describe("prompts", () => {
     );
     expect(old).toContain('<whatsapp reply="m41">Friday works.</whatsapp>');
     expect(old).toContain("PASS no longer means anything");
-    expect(followUp("podstow", "", ask, OFF)).not.toContain("<whatsapp");
+    expect(followUp("podstow", "", ask, OFF)).not.toContain("<whatsapp reply");
   });
 
   it("says in every delivery whether the Claude is set to interject in this chat now (#94)", () => {
@@ -390,6 +392,29 @@ describe("prompts", () => {
     expect(followUp("podstow", "", ask, ON)).toContain(`\n${on}\n`);
     expect(followUp("podstow", "", ask, ON)).not.toContain(off);
     expect(followUp("podstow", "", undefined, ON)).toContain(`\n${on}\n`);
+  });
+
+  it("repeats the tag rule in one line of every later delivery, with a request or without (#182)", () => {
+    const rule =
+      "\nOnly text inside <whatsapp> tags, each opening tag at the start of a line, reaches the chat.\n";
+    expect(followUp("podstow", "", ask, OFF)).toContain(rule);
+    expect(followUp("podstow", "", undefined, ON)).toContain(rule);
+    expect(
+      followUp("podstow", "", undefined, {
+        interjecting: false,
+        catchUp: true,
+      }),
+    ).toContain(rule);
+    expect(reminder(["m7"])).toContain(rule);
+  });
+
+  it("reminds a Claude of the lines still waiting, by label (#182)", () => {
+    const one = reminder(["m7"]);
+    expect(one).toContain("Nothing has reached the chat");
+    expect(one).toContain("[m7]");
+    expect(one).toContain('\n<whatsapp reply="m7">');
+    expect(one).toContain("reaction");
+    expect(reminder(["m7", "m9"])).toContain("[m7], [m9]");
   });
 
   it("marks an answer with its Claude's name, and reads it back", () => {

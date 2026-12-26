@@ -23,7 +23,7 @@ import {
   versionOf,
 } from "./groups.ts";
 import { errorFields, log } from "./log.ts";
-import { deliveryOf, labelFor } from "./mailbox.ts";
+import { busy, deliveryOf, labelFor } from "./mailbox.ts";
 import type { People } from "./people.ts";
 import {
   ANSWER,
@@ -366,7 +366,7 @@ async function turn(
 }
 
 /** Whether a Claude is defined read-write now, whatever it was when it was asked. */
-const readWriteNow = (
+export const readWriteNow = (
   claude: string,
   deps: Pick<RequestDeps, "groups">,
 ): boolean => deps.groups.config.claudes.get(claude)?.access === "read-write";
@@ -399,6 +399,11 @@ async function deliver(
           sender: asked.request.sender,
           content: asked.request.content,
         };
+  // A reaction that only acknowledges needs nothing posted, so it gets no reminder.
+  const kind = {
+    interjecting,
+    remind: request !== null && reaction === undefined,
+  };
   const key = threadKey(chat, claude.name);
   const thread = deps.state.state.threads[key] ?? {
     session: null,
@@ -625,7 +630,7 @@ async function deliver(
           untold: !existing.tags,
         });
     // Noted before it goes, so its user event is known however soon it is read.
-    const delivery = deliveryOf(text, request, now, interjecting);
+    const delivery = deliveryOf(text, request, now, kind);
     const drop = () => {
       existing.deliveries = existing.deliveries.filter(
         (each) => each !== delivery,
@@ -642,7 +647,8 @@ async function deliver(
     } catch (error) {
       // It may have arrived all the same, so an attached session keeps the
       // record that it has heard this chat (#23).
-      if (existing.attached) delivery.answered = true;
+      if (existing.attached)
+        Object.assign(delivery, { answered: true, remind: false });
       else drop();
       deps.state.save();
       throw error;
@@ -669,7 +675,8 @@ async function deliver(
     // with the conversation carried over.
     log.info("session-gone", { session: id, claude: claude.name });
     drop();
-    existing.waiting = false;
+    // Read once more if someone still waits on it, so they are told.
+    existing.waiting = busy(existing);
     // The owner chose that session, so tagalong puts none in its place (#23).
     if (existing.attached) {
       deps.state.save();
@@ -723,7 +730,7 @@ async function deliver(
     cursor: null,
     waiting: true,
     nudged: false,
-    deliveries: [deliveryOf(prompt, request, now, interjecting)],
+    deliveries: [deliveryOf(prompt, request, now, kind)],
     link: null,
     tags: true,
     attached: false,

@@ -111,6 +111,19 @@ async function poll(t: Harness) {
   await t.app.pollOnce();
 }
 
+/** The reminder of a request left with nothing in the chat (#182), its turn ending with nothing either: the request keeps its 👀 until then. */
+async function remindedInVain(t: Harness, request: string) {
+  const { length } = followUps(t);
+  expect(reactions(t).filter(([id]) => id === request)).toEqual([
+    [request, "👀"],
+  ]);
+  await t.app.interjectOnce();
+  expect(followUps(t)).toHaveLength(length + 1);
+  for (const session of t.api.sessions.values())
+    session.events.push(result(""));
+  await poll(t);
+}
+
 /** A session that, given its first message, answers with `reply`. */
 function started(
   t: Harness,
@@ -1277,6 +1290,7 @@ describe("a Claude's session as a mailbox (cloud-sessions.md)", () => {
     ]);
     await says(t, "r1", MEMBER, "@podstow start the backfill");
     await poll(t);
+    await remindedInVain(t, "r1");
     expect(t.bridge.sent).toEqual([]);
     expect(reactions(t)).toEqual([
       ["r1", "👀"],
@@ -2078,7 +2092,7 @@ describe("waiting on a session", () => {
     );
   });
 
-  it("posts no last words of a turn that ended with no result, and takes its 👀 off once the session is idle (#93)", async () => {
+  it("posts no last words of a turn that ended with no result, and takes its 👀 off once a reminder ends in nothing too (#93, #182)", async () => {
     const t = (h = await harness());
     t.fake.launches.push(SESSION);
     started(t, SESSION, [assistant("Half an answer.")]);
@@ -2088,6 +2102,7 @@ describe("waiting on a session", () => {
     const session = t.api.sessions.get(SESSION);
     if (session !== undefined) session.status = "idle";
     await poll(t);
+    await remindedInVain(t, "r1");
     expect(t.bridge.sent).toEqual([]);
     expect(reactions(t)).toEqual([
       ["r1", "👀"],
@@ -2095,7 +2110,7 @@ describe("waiting on a session", () => {
     ]);
   });
 
-  it("takes the 👀 off when a result answers only another message, once the session is idle (#93)", async () => {
+  it("takes the 👀 off when a result answers only another message, once the session is idle and was reminded (#93, #182)", async () => {
     const t = (h = await harness());
     t.fake.launches.push(SESSION);
     started(t, SESSION, [
@@ -2108,6 +2123,7 @@ describe("waiting on a session", () => {
     const session = t.api.sessions.get(SESSION);
     if (session !== undefined) session.status = "idle";
     await poll(t);
+    await remindedInVain(t, "r1");
     expect(reactions(t).at(-1)).toEqual(["r1", ""]);
     expect(t.bridge.sent).toEqual([]);
   });
@@ -2147,8 +2163,12 @@ describe("waiting on a session", () => {
     await says(t, "r1", MEMBER, "@podstow go");
     await poll(t);
     expect(reactions(t)).toEqual([["r1", "👀"]]);
+    // Not over yet, so no reminder goes in.
+    await t.app.interjectOnce();
+    expect(followUps(t)).toEqual([]);
     t.clock.now += 30_000;
     await t.app.pollOnce();
+    await remindedInVain(t, "r1");
     expect(reactions(t)).toEqual([
       ["r1", "👀"],
       ["r1", ""],

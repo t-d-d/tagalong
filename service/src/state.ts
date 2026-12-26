@@ -26,6 +26,13 @@ const deliverySchema = z.object({
   started: z.boolean().default(false),
   // A delivery nobody asked for, interjecting or catching up: nobody waits on it.
   interjecting: z.boolean().default(false),
+  // Whether the Claude is reminded of its request should its turn end with
+  // nothing in the chat (reminding.ts): false once the Claude posted or
+  // reacted after it, or was reminded, and for a reaction on an answer.
+  remind: z.boolean().default(false),
+  // For a reminder, the requests it is about: they keep their 👀 until its
+  // turn ends.
+  reminds: z.array(quoteSchema).default([]),
 });
 
 // The session's upload link (outgoing.ts): its id, when the session was last

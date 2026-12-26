@@ -192,6 +192,21 @@ A reaction on a line, when one emoji says it all, such as 👍 for "done" or "ag
 <whatsapp reply="m41">👍</whatsapp>
 `;
 
+/** The tag rule in one line, in every delivery to a running session: one long at work may have lost it (#182). */
+const TAG_RULE =
+  "Only text inside <whatsapp> tags, each opening tag at the start of a line, reaches the chat.";
+
+/**
+ * What a Claude is told, once, when its turn left these lines, by label, with
+ * nothing in the chat (reminding.ts).
+ */
+export const reminder = (labels: string[]): string =>
+  `Nothing has reached the chat from you since you were asked in ${labels.map((label) => `[${label}]`).join(", ")}, so whoever asked is still waiting. Answer each now in tags, such as:
+<whatsapp reply="${labels[0] ?? ""}">Your answer.</whatsapp>
+If one emoji says it all, put that alone in the tags, as a reaction on the line.
+${TAG_RULE}
+`;
+
 export interface First {
   claude: Claude;
   /** Whether an owner attached the session, which then has work and a repo of its own (#23). */
@@ -256,7 +271,8 @@ export interface Now {
 /**
  * A later message: what was said since the Claude's last one, then the
  * request, or for a delivery nobody asked for, a note saying so, then whether
- * it is set to interject. A session briefed before tags is told of them first.
+ * it is set to interject, and the tag rule in one line. A session briefed
+ * before tags is told of them first.
  */
 export const followUp = (
   claude: string,
@@ -271,5 +287,5 @@ export const followUp = (
     ask === undefined
       ? unasked(now.files ?? [], now.catchUp === true)
       : asks(ask, claude);
-  return `${since}${what}${setToInterject(now.interjecting)}\n`;
+  return `${since}${what}${setToInterject(now.interjecting)}\n${TAG_RULE}\n`;
 };
