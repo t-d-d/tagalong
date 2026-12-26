@@ -24,9 +24,17 @@ import {
   withoutInterjecting,
   withoutReadWriteInterjecting,
 } from "./groups.ts";
-import { CommandError, errorFields, log } from "./log.ts";
+import { sessionNamed } from "./format.ts";
+import { CommandError, HttpError, errorFields, log } from "./log.ts";
+import { busy } from "./mailbox.ts";
 import { type People, userPart } from "./people.ts";
-import { type State, type StateStore, threadKey } from "./state.ts";
+import {
+  type SessionState,
+  type State,
+  type StateStore,
+  attachedTo,
+  threadKey,
+} from "./state.ts";
 import { type WhatsAppStore, timeOf } from "./store.ts";
 
 export const VERBS = [
@@ -40,6 +48,7 @@ export const VERBS = [
   "revoke",
   "interject",
   "set",
+  "attach",
   "fresh",
   "update",
   "stop",
@@ -48,7 +57,7 @@ export type Verb = (typeof VERBS)[number];
 
 /** A message that is a command, whoever sent it: "@claude <verb> …" or a mention of the number. */
 export const COMMAND =
-  /^\s*@(claude|\d{6,})\b[\s,:]*(help|who|add|remove|define|undefine|allow|revoke|interject|set|fresh|update|stop)\b(.*)$/isu;
+  /^\s*@(claude|\d{6,})\b[\s,:]*(help|who|add|remove|define|undefine|allow|revoke|interject|set|attach|fresh|update|stop)\b(.*)$/isu;
 export const FRESH_MS = 10 * 60_000;
 
 export interface Command {
@@ -207,6 +216,11 @@ export function describe(
       ...(group.interjecting.includes(name)
         ? ["  Interjecting: chips in without being asked"]
         : []),
+      ...(state !== undefined && attachedTo(state, group.jid, name)
+        ? [
+            `  Uses a session an owner attached here: \`@claude fresh ${name}\` lets go of it`,
+          ]
+        : []),
       ...(older
         ? [`  Talking here on an older version: \`@claude update ${name}\``]
         : []),
@@ -308,6 +322,7 @@ const help = async (
     "@claude revoke @",
     `@claude interject ${group?.claudes[0] ?? "podstow"} on`,
     `@claude set interjecting ${config.interjecting === "all" ? "read-only" : "all"}`,
+    `@claude attach ${group?.claudes[0] ?? "podstow"} <session link>`,
     `@claude update ${group?.claudes[0] ?? "podstow"}`,
     `@claude fresh ${group?.claudes[0] ?? "podstow"}`,
     "@claude who",
@@ -369,6 +384,133 @@ const interjectingNow = (config: Config): Set<string> =>
       group.interjecting.map((name) => threadKey(group.jid, name)),
     ),
   );
+
+/** What an owner is told of a session they attach, or let someone ask. */
+const REACH = "everything that session can, its connectors included";
+
+/**
+ * Have a Claude use a session its owner started, in this chat (#23). It is
+ * read from its latest event, so nothing it wrote before reaches the chat.
+ */
+async function attach(
+  args: string,
+  chat: string,
+  group: Group | undefined,
+  deps: CommandDeps,
+): Promise<string> {
+  const id = tokens(args).map(sessionNamed).find(Boolean);
+  const [name] = namesIn(args);
+  if (name === undefined)
+    throw new CommandError(
+      "Which Claude? `@claude attach podstow <session link>`",
+    );
+  if (id === undefined)
+    throw new CommandError(
+      `Which session? \`@claude attach ${name} <session link>\``,
+    );
+  const claude = deps.groups.config.claudes.get(name);
+  if (
+    group === undefined ||
+    claude === undefined ||
+    !group.claudes.includes(name)
+  )
+    throw new CommandError(
+      `@${name} isn't here. Add it first: \`@claude add ${name}\``,
+    );
+  if (claude.access !== "read-write")
+    throw new CommandError(
+      `@${name} is read-only, and I can't hold a session you started to that. Attach it to a read-write Claude.`,
+    );
+  // A session that has heard one chat never goes to another, and one session
+  // is one Claude. One attached elsewhere and let go of before anything was
+  // delivered to it has heard nothing.
+  const refuseUsed = () => {
+    const { sessions, threads } = deps.state.state;
+    if (Object.values(threads).some((thread) => thread.session === id))
+      throw new CommandError(
+        "that session is already in use by a Claude, here or elsewhere.",
+      );
+    const known = sessions[id];
+    if (
+      known !== undefined &&
+      known.chat !== chat &&
+      !(known.attached && known.deliveries.length === 0)
+    )
+      throw new CommandError(
+        "that session has heard another chat, so it can't be used in this one.",
+      );
+  };
+  refuseUsed();
+  let status: string;
+  try {
+    ({ status } = await deps.api.record(id));
+  } catch (error) {
+    if (
+      error instanceof HttpError &&
+      (error.status === 404 || error.status === 403)
+    )
+      throw new CommandError(
+        "I can't open that session. It has to be a cloud session on the Claude account I use.",
+      );
+    throw error;
+  }
+  if (status === "archived" || status === "failed")
+    throw new CommandError(
+      `that session ${status === "failed" ? "failed" : "is archived"}.`,
+    );
+  const cursor = await deps.api.latest(id);
+  refuseUsed();
+  const { state } = deps.state;
+  const before = state.sessions[id];
+  // Its answer would be posted under this Claude's name.
+  if (before !== undefined && before.claude !== name && busy(before))
+    throw new CommandError(
+      `that session is still answering @${before.claude}. Try again once it has.`,
+    );
+  // One let go of in this chat with a turn still open is read on from there,
+  // and so is one a delivery is still going into.
+  const open =
+    before?.claude === name && (before.waiting || busy(before))
+      ? before
+      : undefined;
+  const session: SessionState = {
+    chat,
+    claude: name,
+    cursor: open === undefined ? cursor : open.cursor,
+    // A new one is read once something is delivered to it.
+    waiting: open !== undefined,
+    nudged: false,
+    // Kept once answered too: they show that it has heard this chat.
+    deliveries: before?.deliveries ?? [],
+    link: open?.link ?? null,
+    tags: false,
+    attached: true,
+    idle: 0,
+    readAt: 0,
+  };
+  // Changed in place: a read or a delivery under way holds the same object.
+  state.sessions[id] =
+    before === undefined ? session : Object.assign(before, session);
+  const key = threadKey(chat, name);
+  state.threads[key] = {
+    session: id,
+    // Kept, so an interjecting Claude is not given again what it has heard.
+    // The first delivery briefs the session with the last messages anyway.
+    heard: state.threads[key]?.heard ?? 0,
+    version: "",
+    carry: null,
+  };
+  deps.state.save();
+  const { config } = deps.groups;
+  const askers = [
+    ...new Set(
+      [...config.owners, ...membersOf(group, name)].map((user) =>
+        deps.people.nameOf(user),
+      ),
+    ),
+  ];
+  return `@${name} now uses that session in this chat, starting with the next message to it.\n\nEveryone who may ask @${name} here can reach ${REACH}: ${askers.join(", ")}.\n\n\`@claude fresh ${name}\` lets go of it.`;
+}
 
 /** A group chat's JID ends @g.us; anything else is a one-to-one chat. */
 export const isGroupChat = (chat: string): boolean => chat.endsWith("@g.us");
@@ -603,6 +745,9 @@ async function runOne(
         );
         return;
       }
+      case "attach":
+        await reply(await attach(command.args, chat, group, deps));
+        return;
       case "fresh":
       case "update": {
         const names = namesIn(command.args).filter(
@@ -614,6 +759,14 @@ async function runOne(
           );
           return;
         }
+        // A new session would have none of the attached one's connectors.
+        const attached = names.find((name) =>
+          attachedTo(deps.state.state, chat, name),
+        );
+        if (command.verb === "update" && attached !== undefined)
+          throw new CommandError(
+            `@${attached} uses a session an owner attached, which has no version to update. \`@claude fresh ${attached}\` lets go of it.`,
+          );
         // fresh forgets the conversation; update carries it into a session
         // on the current definition and repo.
         for (const name of names) {
@@ -791,16 +944,26 @@ async function runOne(
           };
         });
         const updated = config.groups.get(chat);
+        const reaching =
+          command.verb === "allow"
+            ? claudes.filter((name) => attachedTo(deps.state.state, chat, name))
+            : [];
+        const warning = reaching
+          .map(
+            (name) =>
+              `\n\n@${name} uses an attached session, so whoever may ask it can reach ${REACH}.`,
+          )
+          .join("");
         await reply(
           updated === undefined
             ? "Done."
-            : describe(
+            : `${describe(
                 updated,
                 config,
                 deps.people,
                 deps.api,
                 deps.state.state,
-              ),
+              )}${warning}`,
         );
         return;
       }

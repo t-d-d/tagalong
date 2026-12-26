@@ -205,6 +205,16 @@ export class ClaudeApi {
     return { events, cursor: next };
   }
 
+  /** The sequence number of a session's latest event, to read on from; null with none. */
+  async latest(id: string): Promise<string | null> {
+    let cursor: string | null = null;
+    for (;;) {
+      const next: string | null = (await this.eventsAfter(id, cursor)).cursor;
+      if (next === cursor) return cursor;
+      cursor = next;
+    }
+  }
+
   /** A session's dialogue, to carry into the next one: see carried(). */
   async dialogue(id: string, limit: number): Promise<string> {
     const { events } = await this.eventsAfter(id, null, 200);
