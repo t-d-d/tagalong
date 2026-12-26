@@ -88,7 +88,8 @@ export async function check(
     const text = textOf(event);
     if (event.type === "user" && event.uuid !== undefined && text !== "")
       heard(session, event.uuid, text);
-    // What the session does after a delivery's user event shows its turn began.
+    // What the session does after a delivery's user event shows its turn
+    // began, unless a result then shows it was another's turn (end).
     if (event.type === "assistant" || event.type === "result")
       for (const delivery of session.deliveries)
         if (delivery.uuid !== null) delivery.started = true;
@@ -131,6 +132,12 @@ async function end(
 ): Promise<void> {
   const answers = answering(session, event.user_message_uuids ?? []) ?? [];
   for (const delivery of answers) close(delivery);
+  // Listing some of tagalong's deliveries shows that what came before was
+  // their turn, so the turn of any other still open has yet to begin (#188).
+  if (answers.length > 0)
+    for (const delivery of session.deliveries)
+      if (!delivery.answered && delivery.uuid !== null)
+        delivery.started = false;
   const failed =
     event.is_error === true ||
     (event.subtype !== undefined && event.subtype !== "success");
@@ -264,9 +271,10 @@ async function look(
   }
   if (status === "idle") {
     // Just after a delivery the session can read idle before its turn
-    // starts, so one with nothing yet after its user event gets until the
-    // next read. One whose user event is not known by its text, or that was
-    // saved before turns were noted as begun, is treated the same.
+    // starts, so one with nothing yet after its user event, or only another
+    // delivery's turn, gets until the next read. One whose user event is
+    // not known by its text, or that was saved before turns were noted as
+    // begun, is treated the same.
     const over = waiting.filter((delivery) => delivery.started);
     for (const delivery of waiting) delivery.started = true;
     for (const delivery of over) close(delivery);

@@ -102,7 +102,11 @@ result, so nothing has to be scraped or posted back by the session.
   nothing new to read, once the session has done anything after the
   delivery's user event or an earlier read found it idle with the
   delivery waiting: just after a delivery goes in, the session can read
-  idle before its turn starts.
+  idle before its turn starts. A result that lists some of tagalong's
+  deliveries and not this one shows that what came before it was another
+  turn, so neither what the session did nor an idle read before that
+  result counts. A result that lists only messages from elsewhere, or
+  none, changes nothing.
 - A busy session waiting for an approval is mentioned once, with its
   link, the one place to approve it. A session that ends while a
   request still has its 👀 gets tagalong's notice. There is no notice
@@ -213,4 +217,6 @@ owner's request (#23). A turn that posted is followed by a catch-up
 since the same day, at the owner's request (#181). Every delivery to a
 running session repeats the tag rule, and a request left with nothing in
 the chat is reminded about once and keeps its 👀 until then, since the
-same day, at the owner's request (#182).
+same day, at the owner's request (#182). A result that lists only other
+deliveries no longer lets the next idle read end a delivery's turn, since
+the same day (#188).
