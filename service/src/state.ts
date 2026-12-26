@@ -109,13 +109,16 @@ const stateSchema = z.object({
   // only what is said after.
   interjecting: z.record(z.string(), z.number()).default({}),
   // Each Claude's running conversation in each group, by threadKey: its
-  // session, and when the last message it has heard was sent.
+  // session, and how far into the chat it has heard (Heard in store.ts).
   threads: z
     .record(
       z.string(),
       z.object({
         session: z.string().nullable(),
         heard: z.number(),
+        // Null for one saved before these were kept (#183), and for one that
+        // has heard nothing.
+        heardIds: z.array(z.string()).nullable().default(null),
         // The Claude's definition the session started on (versionOf).
         version: z.string().default(""),
         // A session to carry the dialogue over from, into the next one.

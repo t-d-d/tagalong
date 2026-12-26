@@ -64,6 +64,41 @@ const COLUMNS =
 export const timeOf = (timestamp: string): number =>
   Date.parse(timestamp.replace(" ", "T"));
 
+/**
+ * How far into a chat a Claude has heard. WhatsApp stamps messages to the
+ * second, so the time alone cannot tell a message it was given from one
+ * stored later in the same second (#183).
+ */
+export interface Heard {
+  /** When the latest message it has heard was sent, in ms. */
+  heard: number;
+  /** The messages sent at exactly that time that it has heard; null for all of them. */
+  heardIds: string[] | null;
+}
+
+/** Everything sent up to and including `time` (ms). */
+export const upTo = (time: number): Heard => ({ heard: time, heardIds: null });
+
+/** Whether `row` is among what `mark` says was heard. */
+export function hasHeard(mark: Heard, row: MessageRow): boolean {
+  const time = timeOf(row.timestamp);
+  if (time !== mark.heard) return time < mark.heard;
+  return mark.heardIds === null || mark.heardIds.includes(row.id);
+}
+
+/** `mark` once `rows` are heard too. It never moves back. */
+export function hearing(mark: Heard, rows: MessageRow[]): Heard {
+  const heard = rows
+    .map((row) => timeOf(row.timestamp))
+    .reduce((last, time) => Math.max(last, time), mark.heard);
+  const ids = rows
+    .filter((row) => timeOf(row.timestamp) === heard)
+    .map((row) => row.id);
+  if (heard > mark.heard) return { heard, heardIds: ids };
+  if (mark.heardIds === null) return mark;
+  return { heard, heardIds: [...new Set([...mark.heardIds, ...ids])] };
+}
+
 export class WhatsAppStore {
   readonly #dir: string;
   #messages: DatabaseSync | undefined;
@@ -178,15 +213,13 @@ export class WhatsAppStore {
     return row === undefined ? undefined : messageSchema.parse(row);
   }
 
-  /** The chat's messages sent after `after` (ms), oldest first, at most `limit` of the latest; and how many more there were. */
+  /** The chat's messages not among what `after` heard, oldest first, at most `limit` of the latest; and how many more there were. */
   since(
     chat: string,
-    after: number,
+    after: Heard,
     limit: number,
   ): { rows: MessageRow[]; left: number } {
-    const rows = this.recent(chat, 1000).filter(
-      (row) => timeOf(row.timestamp) > after,
-    );
+    const rows = this.recent(chat, 1000).filter((row) => !hasHeard(after, row));
     return {
       rows: rows.slice(-limit),
       left: Math.max(0, rows.length - limit),
@@ -199,7 +232,7 @@ export class WhatsAppStore {
       .prepare(
         `SELECT ${COLUMNS} FROM messages
          WHERE chat_jid = ? AND deleted_at IS NULL AND COALESCE(media_type, '') <> 'reaction'
-         ORDER BY datetime(timestamp) DESC LIMIT ?`,
+         ORDER BY datetime(timestamp) DESC, rowid DESC LIMIT ?`,
       )
       .all(chat, limit)
       .map((row) => messageSchema.parse(row))

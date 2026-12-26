@@ -47,7 +47,15 @@ import {
   eyesKey,
   threadKey,
 } from "./state.ts";
-import { type MessageRow, type WhatsAppStore, timeOf } from "./store.ts";
+import {
+  type Heard,
+  type MessageRow,
+  type WhatsAppStore,
+  hasHeard,
+  hearing,
+  timeOf,
+  upTo,
+} from "./store.ts";
 import type { Payload } from "./webhook.ts";
 
 /** The most of an old session's dialogue a new one is given, in characters. */
@@ -175,12 +183,12 @@ async function files(
   return given.share(payload.chatJID, rows);
 }
 
-/** For an interjecting delivery: the media anyone sent after `after` up to `upTo` (ms). */
+/** For an interjecting delivery: the media anyone sent that `after` had not heard and `until` has. */
 async function heardFiles(
   chat: string,
   claude: string,
-  after: number,
-  upTo: number,
+  after: Heard,
+  until: Heard,
   deps: RequestDeps,
 ): Promise<Given> {
   const given = givenTo(claude, deps);
@@ -188,7 +196,7 @@ async function heardFiles(
   const rows = heardMedia(
     deps.store
       .since(chat, after, 200)
-      .rows.filter((row) => timeOf(row.timestamp) <= upTo),
+      .rows.filter((row) => hasHeard(until, row)),
     { sent: given.sent },
   );
   return given.share(chat, rows);
@@ -313,8 +321,8 @@ export async function handleRequest(
 
 /** A turn nobody asked for: an interjecting one, or a catch-up after a post. */
 export interface Unasked {
-  /** What everyone in the chat said up to this time (ms) goes in. */
-  upTo: number;
+  /** What this says was heard goes in, and nothing later. */
+  upTo: Heard;
   catchUp: boolean;
 }
 
@@ -402,33 +410,9 @@ async function deliver(
   const key = threadKey(chat, claude.name);
   const thread = deps.state.state.threads[key] ?? {
     session: null,
-    heard: 0,
+    ...upTo(0),
     version: "",
     carry: null,
-  };
-  const row = deps.store.message(chat, payload?.messageId);
-  // What the Claude has heard after this: for a request, everything said up to
-  // now, since more can be said while it waits to go in, and is told too.
-  const latest = deps.store.recent(chat, 1).at(-1);
-  const picked =
-    unasked?.upTo ??
-    Math.max(
-      row === undefined ? now : timeOf(row.timestamp),
-      latest === undefined ? 0 : timeOf(latest.timestamp),
-    );
-  let at = picked;
-  // For a request, moved on as its text is written: more can be said while its
-  // files are fetched or a gone session is found. It stops before a file sent
-  // since its own were picked, which goes with a later delivery.
-  const moveOn = () => {
-    if (unasked !== undefined) return;
-    const { rows } = deps.store.since(chat, picked, 200);
-    const file = rows.find((each) => !each.isFromMe && each.mediaType !== "");
-    const before = file === undefined ? Infinity : timeOf(file.timestamp);
-    at = rows
-      .map((each) => timeOf(each.timestamp))
-      .filter((time) => time < before)
-      .reduce((last, time) => Math.max(last, time), picked);
   };
   // The CLI starts a session whose environment is not in the list in another
   // one, so a Claude whose environment is gone starts nothing (#22).
@@ -472,9 +456,31 @@ async function deliver(
   // Checked before its files are taken, so they wait for the session that
   // starts once it is defined again.
   if (existing === undefined && (await environmentGone())) return;
+  // What the Claude has heard after this: for a request, everything said up to
+  // now, since more can be said while it waits to go in, and is told too.
+  // Read just before a request's files are picked, with nothing awaited between.
+  const row = deps.store.message(chat, payload?.messageId);
+  const picked =
+    unasked?.upTo ??
+    hearing(
+      { heard: row === undefined ? now : timeOf(row.timestamp), heardIds: [] },
+      deps.store.recent(chat, 200),
+    );
+  let at = picked;
+  // For a request, moved on as its text is written: more can be said while its
+  // files are fetched or a gone session is found. It stops before a file sent
+  // since its own were picked, which goes with a later delivery.
+  const moveOn = () => {
+    if (unasked !== undefined) return;
+    const { rows } = deps.store.since(chat, picked, 200);
+    const file = rows.findIndex(
+      (each) => !each.isFromMe && each.mediaType !== "",
+    );
+    at = hearing(picked, file === -1 ? rows : rows.slice(0, file));
+  };
   const label = (message: { id: string; sender: string }) =>
     labelFor(deps.state.state, chat, message);
-  const said = (after: number, limit: number): string => {
+  const said = (after: Heard, limit: number): string => {
     moveOn();
     return conversation(
       {
@@ -521,6 +527,7 @@ async function deliver(
   if (ask !== undefined && reaction !== undefined) ask.reaction = reaction;
   // Nobody asked an interjecting Claude, so it is given what people sent
   // since it last heard, as a request would be (attachments.md).
+  const on = deps.state.state.interjecting[key] ?? 0;
   const heard =
     ask === undefined
       ? hold.take(
@@ -529,9 +536,7 @@ async function deliver(
             claude.name,
             // One set to interject hears from then on, but a catch-up tells
             // all it missed, as its lines do.
-            catchUp
-              ? thread.heard
-              : Math.max(thread.heard, deps.state.state.interjecting[key] ?? 0),
+            catchUp || thread.heard >= on ? thread : upTo(on),
             at,
             deps,
           ),
@@ -583,7 +588,8 @@ async function deliver(
     if (kept)
       deps.state.state.threads[key] = {
         session: id,
-        heard: at,
+        heard: at.heard,
+        heardIds: at.heardIds,
         version,
         carry: null,
       };
@@ -605,8 +611,8 @@ async function deliver(
     const brief = existing.attached && !existing.tags;
     // Everything said since this Claude's last message, not only the last few.
     const lines = brief
-      ? said(0, deps.env.HISTORY)
-      : said(thread.heard, deps.env.HISTORY * 3);
+      ? said(upTo(0), deps.env.HISTORY)
+      : said(thread, deps.env.HISTORY * 3);
     labelAsk();
     const kept = await linkFor(existing.link);
     const told = tell(kept);
@@ -693,8 +699,8 @@ async function deliver(
     thread.carry === null ? "" : await dialogueOf(thread.carry, deps.api);
   const lines =
     carried === ""
-      ? said(0, deps.env.HISTORY)
-      : said(thread.heard, deps.env.HISTORY * 3);
+      ? said(upTo(0), deps.env.HISTORY)
+      : said(thread, deps.env.HISTORY * 3);
   labelAsk();
   // A session that carries on a conversation takes over its link, which the
   // carried dialogue shows; either way the first prompt gives it.
