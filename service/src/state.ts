@@ -24,7 +24,7 @@ const deliverySchema = z.object({
   // Whether its turn began: the session did anything after its user event,
   // or a read already found the session idle with it waiting (relay.ts).
   started: z.boolean().default(false),
-  // A delivery nobody asked for, to an interjecting Claude: nobody waits on it.
+  // A delivery nobody asked for, interjecting or catching up: nobody waits on it.
   interjecting: z.boolean().default(false),
 });
 
@@ -75,6 +75,11 @@ const sessionSchema = z.preprocess(
     // when it is read next (relay.ts).
     idle: z.number().default(0),
     readAt: z.number().default(0),
+    // Whether the turn it is in has posted a message in the chat, and whether
+    // one that did has ended with something perhaps still unheard, so a
+    // catch-up may be due (catchUp in interjecting.ts).
+    posted: z.boolean().default(false),
+    catchUp: z.boolean().default(false),
   }),
 );
 

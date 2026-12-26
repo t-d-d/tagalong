@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { interjectDue } from "./interjecting.ts";
+import { catchUpDue, interjectDue } from "./interjecting.ts";
 import type { MessageRow } from "./store.ts";
 
 const T = Date.parse("2026-10-18T17:00:00Z");
@@ -63,5 +63,30 @@ describe("interjectDue", () => {
 
   it("is never due with nothing said, whatever the session did by itself", () => {
     expect(interjectDue({ ...base, rows: [] })).toBe("nothing");
+  });
+});
+
+describe("catchUpDue (#181)", () => {
+  it("is due as soon as a person who may ask has spoken, with no wait for quiet", () => {
+    expect(catchUpDue({ ...base, rows: [row("m1", base.now)] })).toBe("due");
+  });
+
+  it("is never caused by a Claude's answer, a command, or someone who may not ask", () => {
+    expect(
+      catchUpDue({
+        ...base,
+        rows: [
+          row("a1", T, { isFromMe: true, content: "*podstow:* hi" }),
+          row("c1", T, { content: "@claude who" }),
+          row("s1", T, { sender: "447700900003" }),
+        ],
+      }),
+    ).toBe("nothing");
+  });
+
+  it("stops at the hourly limit", () => {
+    expect(
+      catchUpDue({ ...base, rows: [row("m1", T)], hour: [1, 2, 3, 4] }),
+    ).toBe("capped");
   });
 });

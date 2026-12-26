@@ -96,6 +96,7 @@ export async function check(
       await postTagged(id, session, text, deps);
     if (event.type === "result") {
       await end(id, session, event, deps);
+      turnOver(session);
     }
   }
   // A read that finds new events starts the gaps again.
@@ -108,6 +109,13 @@ export async function check(
   session.deliveries = session.deliveries.filter(
     (delivery) => !old.has(delivery),
   );
+}
+
+/** A turn that posted a message is over: the Claude may have missed something (interjecting.ts). */
+function turnOver(session: SessionState): void {
+  if (!session.posted) return;
+  session.posted = false;
+  session.catchUp = true;
 }
 
 /**
@@ -172,7 +180,7 @@ async function look(
   // A turn may have ended, with its result, since the events were read:
   // the next poll reads it, before anything is closed.
   if (
-    (ended || (status === "idle" && waiting.length > 0)) &&
+    (ended || (status === "idle" && (waiting.length > 0 || session.posted))) &&
     (await deps.api.eventsAfter(id, session.cursor)).events.length > 0
   ) {
     session.readAt = 0;
@@ -190,6 +198,8 @@ async function look(
       latestAsk(waiting),
     );
   }
+  // A turn that ended with no result.
+  if (ended || status === "idle") turnOver(session);
   if (ended) {
     session.waiting = false;
     for (const delivery of waiting) delivery.answered = true;
@@ -319,6 +329,7 @@ async function say(
     const message = words === "" ? "" : answerText(session.claude, words);
     if (message !== "") {
       await deps.bridge.send(session.chat, message, target);
+      session.posted = true;
       remember(deps.state.state, deps.store, session.chat, message, id);
     }
     log.info("session-relayed", { session: id, chars: message.length });

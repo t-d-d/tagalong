@@ -10,7 +10,7 @@ import { commandIn, mayRun, runCommand } from "./commands.ts";
 import { type Env, cliEnv } from "./env.ts";
 import { GroupsStore, claudesOf, parseOwners } from "./groups.ts";
 import { ReadError, errorFields, log } from "./log.ts";
-import { interject } from "./interjecting.ts";
+import { catchUp, interject } from "./interjecting.ts";
 import { Login } from "./login.ts";
 import { People, userPart } from "./people.ts";
 import { poll } from "./relay.ts";
@@ -22,7 +22,7 @@ import {
 } from "./requests.ts";
 import { type Runner, Serial } from "./run.ts";
 import { type DeviceState, ensureDevice } from "./seed.ts";
-import { StateStore, unsee } from "./state.ts";
+import { StateStore, threadKey, unsee } from "./state.ts";
 import { WhatsAppStore } from "./store.ts";
 import { type Payload, webhookServer } from "./webhook.ts";
 import { addressed, reactedTo } from "./addressing.ts";
@@ -72,7 +72,9 @@ export function createApp(env: Env, { aws, run, now, platform }: AppDeps) {
   const sending = new Set<string>();
   // Requests whose deliveries are still going in, whose 👀 stays (relay.ts).
   const asking = new Set<string>();
-  // Interjecting deliveries in the last hour, and the threads at the limit (interjecting.ts).
+  // Requests to each Claude not yet in its session, which a catch-up waits for (interjecting.ts).
+  const requested = new Map<string, number>();
+  // Interjecting deliveries and catch-ups in the last hour, and the threads at the limit (interjecting.ts).
   const interjected = new Map<string, number[]>();
   const capped = new Set<string>();
   const requestDeps = {
@@ -228,8 +230,21 @@ export function createApp(env: Env, { aws, run, now, platform }: AppDeps) {
             content: reaction.answer.content,
             reaction: payload.reactionEmoji ?? "",
           };
+    const count = (by: number) => {
+      for (const { name } of claudes) {
+        const key = threadKey(payload.chatJID, name);
+        requested.set(key, (requested.get(key) ?? 0) + by);
+      }
+    };
+    count(1);
     pending = requests
-      .run(() => handleRequest(payload, request, claudes, group, requestDeps))
+      .run(() =>
+        handleRequest(payload, request, claudes, group, requestDeps).finally(
+          () => {
+            count(-1);
+          },
+        ),
+      )
       .catch(async (error: unknown) => {
         log.error("request-failed", {
           group: group.label,
@@ -369,7 +384,11 @@ export function createApp(env: Env, { aws, run, now, platform }: AppDeps) {
   let interjecting: Promise<void> | undefined;
   const interjectOnce = () =>
     (interjecting ??= requests
-      .run(() => interject({ ...requestDeps, interjected, capped }))
+      .run(async () => {
+        const deps = { ...requestDeps, interjected, capped, requested };
+        await catchUp(deps);
+        await interject(deps);
+      })
       .finally(() => {
         interjecting = undefined;
       }));
