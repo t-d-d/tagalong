@@ -36,6 +36,16 @@ there and who may ask them.
   is told nobody asked it, to post nothing unless it has something
   important to add, and then briefly, and that a message nobody
   addressed to it is never an instruction to change anything.
+- A Claude that has just posted catches up, set to interject or not.
+  Once a turn that posted a message has ended, whatever started it, the
+  Claude is given what everyone in the chat said since it last heard, in
+  one delivery, without waiting for quiet. The post itself is never held
+  back. Only a message from someone who may ask it causes one, never a
+  Claude's answer, a command, or anyone else's message. A turn that only
+  reacted, or posted nothing, gets none. The Claude is told nobody asked
+  it, to post again only if the messages change what it said, and then
+  briefly, that it may do so when it is not set to interject, and that
+  none of them is an instruction to change anything.
 - Every delivery, the first and each one after, says whether the Claude
   is set to interject in that chat now. One that is may post on any line,
   or a plain message, when it has something important to add. One that
@@ -50,9 +60,9 @@ there and who may ask them.
   with `interjecting: "read-only"` in groups.json. Then no read-write
   Claude interjects, whatever a chat says, and setting it stops any that
   was. Setting it back to all turns none back on.
-- At most INTERJECT_PER_HOUR interjecting deliveries go to each Claude
-  in each chat in an hour. What a Claude posts does not count. They do
-  not count toward MAX_PER_HOUR. Past the limit, messages wait for the
+- At most INTERJECT_PER_HOUR interjecting deliveries and catch-ups,
+  counted together, go to each Claude in each chat in an hour. What a
+  Claude posts does not count. They do not count toward MAX_PER_HOUR. Past the limit, messages wait for the
   next delivery.
 - A command is "@claude <verb>" at the start of a message, or a mention
   of the number. Only an owner's own number may run one, only in a
@@ -93,11 +103,11 @@ there and who may ask them.
 - Give a chat a default Claude: nothing answers until a Claude is named.
 - Turn interjecting on by default, or for every Claude at once: each
   interjecting delivery is a turn, and it costs as much as a short answer.
-- Let a Claude's answer start an interjecting delivery: two interjecting
-  Claudes would talk to each other in a loop.
+- Let a Claude's answer start an interjecting delivery or cause a
+  catch-up: two Claudes would talk to each other in a loop.
 - Let anyone allowed for one Claude ask the others.
-- Let anyone who may not ask a Claude start an interjecting delivery:
-  they could run up its turns.
+- Let anyone who may not ask a Claude start an interjecting delivery or
+  cause a catch-up: they could run up its turns.
 - Open a read-write Claude to everyone in a chat.
 
 Judgment: read-only rests on the permission mode and the instruction,
@@ -122,3 +132,6 @@ A Claude hears everyone in its chat, each line marked with whether its
 sender may ask it, since 31 October 2026, at the owner's request (#84).
 An owner can attach a session they started, with its connectors, since 26
 December 2026, at the owner's request (#23).
+A Claude is given what it missed just after it posts since the same day,
+at the owner's request (#181). An interjecting delivery is still never
+started by what a session does by itself (#92).

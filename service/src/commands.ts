@@ -487,6 +487,8 @@ async function attach(
     attached: true,
     idle: 0,
     readAt: 0,
+    posted: open?.posted ?? false,
+    catchUp: false,
   };
   // Changed in place: a read or a delivery under way holds the same object.
   state.sessions[id] =

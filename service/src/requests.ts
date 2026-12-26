@@ -311,17 +311,21 @@ export async function handleRequest(
   await lookAway(payload.chatJID, [message], deps);
 }
 
-/**
- * An interjecting Claude's turn: what everyone in the chat said up to `at`
- * (ms), with no request, so nobody waits on it (who-can-use-it.md).
- */
-export const interjectingTurn = (
+/** A turn nobody asked for: an interjecting one, or a catch-up after a post. */
+export interface Unasked {
+  /** What everyone in the chat said up to this time (ms) goes in. */
+  upTo: number;
+  catchUp: boolean;
+}
+
+/** A turn with no request, so nobody waits on it (who-can-use-it.md). */
+export const unaskedTurn = (
   chat: string,
   claude: Claude,
   group: Group,
-  at: number,
+  unasked: Unasked,
   deps: RequestDeps,
-): Promise<void> => turn(chat, claude, group, deps, undefined, at);
+): Promise<void> => turn(chat, claude, group, deps, undefined, unasked);
 
 /** What a turn holds of the files it took: each is handed back unless the turn reached a session. */
 interface Hold {
@@ -329,14 +333,14 @@ interface Hold {
   reached: () => void;
 }
 
-/** One Claude's turn: into its running session, or a new one. With nothing asked, an interjecting one. */
+/** One Claude's turn: into its running session, or a new one. With nothing asked, `unasked` says what it is. */
 async function turn(
   chat: string,
   claude: Claude,
   group: Group,
   deps: RequestDeps,
   asked: { payload: Payload; request: Request } | undefined,
-  heardUpTo?: number,
+  unasked?: Unasked,
 ): Promise<void> {
   const taken: Given[] = [];
   const done = { reached: false };
@@ -351,7 +355,7 @@ async function turn(
     },
   };
   try {
-    await deliver(chat, claude, group, deps, hold, asked, heardUpTo);
+    await deliver(chat, claude, group, deps, hold, asked, unasked);
   } finally {
     // A file that never reached the Claude is offered again (#83).
     if (!done.reached && taken.length > 0) {
@@ -374,10 +378,11 @@ async function deliver(
   deps: RequestDeps,
   hold: Hold,
   asked: { payload: Payload; request: Request } | undefined,
-  heardUpTo?: number,
+  unasked?: Unasked,
 ): Promise<void> {
   const now = deps.now();
   const interjecting = asked === undefined;
+  const catchUp = unasked?.catchUp === true;
   // Every delivery says whether the Claude is set to interject here now
   // (#94), from the live config: a command may have changed it while this
   // delivery waited its turn.
@@ -402,7 +407,15 @@ async function deliver(
     carry: null,
   };
   const row = deps.store.message(chat, payload?.messageId);
-  const at = heardUpTo ?? (row === undefined ? now : timeOf(row.timestamp));
+  // What the Claude has heard after this: for a request, everything said up to
+  // now, since more can be said while it waits to go in, and is told too.
+  const latest = deps.store.recent(chat, 1).at(-1);
+  const at =
+    unasked?.upTo ??
+    Math.max(
+      row === undefined ? now : timeOf(row.timestamp),
+      latest === undefined ? 0 : timeOf(latest.timestamp),
+    );
   // The CLI starts a session whose environment is not in the list in another
   // one, so a Claude whose environment is gone starts nothing (#22).
   const environmentGone = async (): Promise<boolean> => {
@@ -454,6 +467,7 @@ async function deliver(
     group,
     claude: claude.name,
     except: request?.id ?? "",
+    upTo: at,
     label,
   };
   // Labelled once the lines before it are, so labels run in order.
@@ -520,6 +534,8 @@ async function deliver(
       nudged: false,
       idle: 0,
       readAt: 0,
+      // It has now heard what was said.
+      catchUp: false,
     });
     if (link.kept !== null) {
       session.link = link.kept;
@@ -548,6 +564,7 @@ async function deliver(
     others: group.claudes.filter((other) => other !== claude.name),
     interjecting: setTo,
     files: heard,
+    catchUp,
   };
 
   if (thread.session !== null && existing !== undefined) {
@@ -572,6 +589,7 @@ async function deliver(
       : followUp(claude.name, said, told, {
           interjecting: setTo,
           files: heard,
+          catchUp,
           untold: !existing.tags,
         });
     // Noted before it goes, so its user event is known however soon it is read.
@@ -611,6 +629,7 @@ async function deliver(
         claude: claude.name,
         files: fileCount,
         interjecting,
+        catchUp,
       });
       return;
     }
@@ -663,7 +682,7 @@ async function deliver(
   });
   const name =
     ask === undefined
-      ? `WhatsApp ${claude.name}: interjecting`
+      ? `WhatsApp ${claude.name}: ${catchUp ? "catching up" : "interjecting"}`
       : `WhatsApp ${claude.name}: ${oneLine((ask.reaction ?? ask.text).replace(/@[a-z][a-z0-9-]*\b/giu, "")).slice(0, 50)}`;
   const id = await deps.cli.run(() => deps.cloud.start(claude, prompt, name));
   const session: SessionState = {
@@ -678,6 +697,8 @@ async function deliver(
     attached: false,
     idle: 0,
     readAt: 0,
+    posted: false,
+    catchUp: false,
   };
   deps.state.state.sessions[id] = session;
   // Only one session reads a folder, so each file goes once, though the old
@@ -696,6 +717,7 @@ async function deliver(
     carried: carried !== "",
     files: fileCount,
     interjecting,
+    catchUp,
   });
   await verify(id, claude, deps.api);
 }

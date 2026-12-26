@@ -27,6 +27,8 @@ const session = (): SessionState => ({
   attached: false,
   idle: 0,
   readAt: 0,
+  posted: false,
+  catchUp: false,
 });
 
 describe("labels", () => {

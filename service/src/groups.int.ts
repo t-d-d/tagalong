@@ -101,6 +101,8 @@ describe("state.json on disk", () => {
       attached: false,
       idle: 2,
       readAt: 4,
+      posted: true,
+      catchUp: true,
     };
     state.state.sentMedia.push(
       ...Array.from({ length: 600 }, (_, index) => `m${String(index)}`),

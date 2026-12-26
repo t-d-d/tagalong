@@ -112,6 +112,20 @@ result, so nothing has to be scraped or posted back by the session.
 - A turn an interjecting Claude's running session starts by itself
   posts what it tags, as any turn does. It never starts an interjecting
   delivery, and does not count toward INTERJECT_PER_HOUR.
+- A turn that posted a message, whatever started it, is followed by a
+  catch-up once it has ended, if someone who may ask the Claude has
+  spoken since it last heard (who-can-use-it.md). A catch-up is
+  delivered as an interjecting one is: no request, no 👀 and no notices.
+  While another delivery to the session is open or waiting, none goes
+  in. If something is still unheard once that one's turn is over, the
+  catch-up goes then. Past INTERJECT_PER_HOUR none goes, and what was
+  said goes in with the next delivery. A post from a session that update
+  or fresh replaced causes none.
+- What a Claude has heard moves on, with each request, to the latest
+  message in the chat as the request goes in, not to the request itself.
+  What was said while a request waited goes in with it, and is not given
+  again. An interjecting delivery or a catch-up carries nothing sent
+  after the latest message it was started with.
 - tagalong reacts 👀 to a request as it delivers it, and takes the 👀
   off once no delivery that carries the request still has its turn
   open, whether or not the Claude posted anything. A Claude's
@@ -173,4 +187,5 @@ result, since the same day (#95). A tag counts only at the start of a
 line and outside code, so a tag a Claude quotes or shows is not
 posted, since the same day, at the owner's request (#96).
 An owner can attach a session they started since 26 December 2026, at the
-owner's request (#23).
+owner's request (#23). A turn that posted is followed by a catch-up
+since the same day, at the owner's request (#181).
