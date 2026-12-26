@@ -18,6 +18,8 @@ const SESSION = "01SessionAaaaaaaaaaaaaaa";
 const QUIET = 120_000;
 const LATE = "said in the same second";
 const PASSES = [assistant("Nothing to add."), result("Nothing to add.")];
+/** A turn that posts no message, but a reaction, so its request gets no reminder (#182). */
+const REACTS = answer("👍");
 
 let h: Harness | undefined;
 afterEach(async () => {
@@ -93,7 +95,7 @@ const interjecting = {
 describe("a message in the same second as the last one a Claude heard (#183)", () => {
   it("goes in with the next delivery after a request, once", async () => {
     const t = await asked();
-    does(t, PASSES);
+    does(t, REACTS);
     await look(t);
     duringNextSend(t, () => {
       stores(t, "m1", LATE);
@@ -125,7 +127,7 @@ describe("a message in the same second as the last one a Claude heard (#183)", (
 
   it("is itself a request, and is not given again", async () => {
     const t = await asked();
-    does(t, PASSES);
+    does(t, REACTS);
     await look(t);
     stores(t, "r2", "@podstow and book a room");
     await t.deliver({
@@ -141,7 +143,7 @@ describe("a message in the same second as the last one a Claude heard (#183)", (
 
   it("goes in with the next delivery after an interjecting one, once", async () => {
     const t = await asked(interjecting);
-    does(t, PASSES);
+    does(t, REACTS);
     await look(t);
     await says(t, "m1", "we could use the big hall");
     // The delivery goes in within the second that ends the quiet, so the late
@@ -212,7 +214,7 @@ describe("a message in the same second as the last one a Claude heard (#183)", (
 
   it("goes with a later delivery when it is a file sent after the request's own were picked", async () => {
     const t = await asked({ env: { ATTACHMENTS_BUCKET: "files" } });
-    does(t, PASSES);
+    does(t, REACTS);
     await look(t);
     for (const id of ["v1", "v2"])
       t.bridge.media.set(id, { filename: `${id}.ogg`, bytes: Buffer.from(id) });
@@ -241,7 +243,7 @@ describe("a message in the same second as the last one a Claude heard (#183)", (
 
   it("is still given after a restart, and a state.json from before gives nothing again", async () => {
     const t = await asked();
-    does(t, PASSES);
+    does(t, REACTS);
     await look(t);
     duringNextSend(t, () => {
       stores(t, "m1", LATE);
