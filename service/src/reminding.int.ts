@@ -637,6 +637,21 @@ describe("a request delivered while another's turn runs (#188)", () => {
     expect(reminders(t)[0]).toContain(`[${labelOf(t, "r2")}]`);
   });
 
+  it("is over at the first idle read when its turn ended with no result before a later request's turn", async () => {
+    const t = await asked();
+    // The first turn stops with no result, and the second request's turn runs.
+    does(t, [assistant("Looking at the build.")]);
+    await says(t, "r2", MEMBER, "@podstow and the deploy?");
+    does(t, [
+      assistant(tagged("It waits on CI.", labelOf(t, "r2"))),
+      { ...result(""), user_message_uuids: ["u2"] },
+    ]);
+    sessionOf(t).status = "idle";
+    await tick(t);
+    expect(reactions(t)).toContainEqual(["r2", ""]);
+    expect(reactions(t)).toContainEqual(["r1", ""]);
+  });
+
   it.each([
     ["only messages from elsewhere", ["x1"]],
     ["no messages", []],

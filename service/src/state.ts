@@ -23,7 +23,7 @@ const deliverySchema = z.object({
   answered: z.boolean().default(false),
   // Whether its turn began: the session did anything after its user event,
   // or a read already found the session idle with it waiting. A result that
-  // lists other deliveries and not this one takes it back (relay.ts).
+  // lists only deliveries from before this one takes it back (relay.ts).
   started: z.boolean().default(false),
   // A delivery nobody asked for, interjecting or catching up: nobody waits on it.
   interjecting: z.boolean().default(false),

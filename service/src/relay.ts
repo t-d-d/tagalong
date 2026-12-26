@@ -133,9 +133,13 @@ async function end(
   const answers = answering(session, event.user_message_uuids ?? []) ?? [];
   for (const delivery of answers) close(delivery);
   // Listing some of tagalong's deliveries shows that what came before was
-  // their turn, so the turn of any other still open has yet to begin (#188).
-  if (answers.length > 0)
-    for (const delivery of session.deliveries)
+  // their turn, so the turn of any that went in after them has yet to begin
+  // (#188). One that went in before them had its turn before theirs.
+  const latest = answers.at(-1);
+  if (latest !== undefined)
+    for (const delivery of session.deliveries.slice(
+      session.deliveries.indexOf(latest) + 1,
+    ))
       if (!delivery.answered && delivery.uuid !== null)
         delivery.started = false;
   const failed =
