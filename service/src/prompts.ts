@@ -6,7 +6,7 @@ import { OUTGOING } from "./outgoing.ts";
 import { COMMAND } from "./commands.ts";
 import type { Claude, Config, Group } from "./groups.ts";
 import type { People } from "./people.ts";
-import { type MessageRow, timeOf } from "./store.ts";
+import { type Heard, type MessageRow, hasHeard } from "./store.ts";
 
 /** An answer as tagalong posts it: the Claude's name in bold, then its words. */
 export const ANSWER = /^\*([a-z][a-z0-9-]*):\*\s?/u;
@@ -21,7 +21,7 @@ export interface Lines {
   store: {
     since(
       chat: string,
-      after: number,
+      after: Heard,
       limit: number,
     ): { rows: MessageRow[]; left: number };
   };
@@ -32,8 +32,8 @@ export interface Lines {
   claude: string;
   /** Left out: the request itself, which is given on its own. */
   except: string;
-  /** Only what was said up to this time (ms), which the Claude has then heard. */
-  upTo: number;
+  /** Only what this says was heard, which the Claude then has. */
+  upTo: Heard;
   /** Each line's label, such as m41, which an answer can start with. */
   label: (message: { id: string; sender: string }) => string;
 }
@@ -53,20 +53,18 @@ export const bodyOf = (content: string, mediaType: string): string =>
   content.trim() || (mediaType === "" ? "" : `[${mediaType}]`);
 
 /**
- * The group's messages after `after` (ms), oldest first, at most `limit`:
+ * The group's messages not among what `after` heard, oldest first, at most `limit`:
  * from everyone in it and the Claudes, never commands. Each person's line
  * says whether they may ask the Claude (who-can-use-it.md).
  */
 export function conversation(
   lines: Lines,
-  after: number,
+  after: Heard,
   limit: number,
 ): string {
   const { rows, left } = lines.store.since(lines.group.jid, after, limit * 3);
   const kept = rows
-    .filter(
-      (row) => row.id !== lines.except && timeOf(row.timestamp) <= lines.upTo,
-    )
+    .filter((row) => row.id !== lines.except && hasHeard(lines.upTo, row))
     .flatMap((row) => {
       if (row.isFromMe) {
         const by = answerBy(row.content);

@@ -499,6 +499,7 @@ async function attach(
     // Kept, so an interjecting Claude is not given again what it has heard.
     // The first delivery briefs the session with the last messages anyway.
     heard: state.threads[key]?.heard ?? 0,
+    heardIds: state.threads[key]?.heardIds ?? null,
     version: "",
     carry: null,
   };
