@@ -20,6 +20,7 @@ import {
   repliedTo,
   tellInterjecting,
 } from "./requests.ts";
+import { remind } from "./reminding.ts";
 import { type Runner, Serial } from "./run.ts";
 import { type DeviceState, ensureDevice } from "./seed.ts";
 import { StateStore, threadKey, unsee } from "./state.ts";
@@ -70,6 +71,8 @@ export function createApp(env: Env, { aws, run, now, platform }: AppDeps) {
   const recent: number[] = [];
   // Sessions with a message on its way in, which the relay leaves alone.
   const sending = new Set<string>();
+  // Sessions being read now, which a reminder waits for (reminding.ts).
+  const reading = new Set<string>();
   // Requests whose deliveries are still going in, whose 👀 stays (relay.ts).
   const asking = new Set<string>();
   // Requests to each Claude not yet in its session, which a catch-up waits for (interjecting.ts).
@@ -368,6 +371,7 @@ export function createApp(env: Env, { aws, run, now, platform }: AppDeps) {
       store,
       now,
       sending,
+      reading,
       asking,
       ...(env.ATTACHMENTS_BUCKET === undefined || aws === undefined
         ? {}
@@ -386,6 +390,8 @@ export function createApp(env: Env, { aws, run, now, platform }: AppDeps) {
     (interjecting ??= requests
       .run(async () => {
         const deps = { ...requestDeps, interjected, capped, requested };
+        // First: a session due a reminder is busy, so nothing else goes in.
+        await remind({ ...deps, reading });
         await catchUp(deps);
         await interject(deps);
       })

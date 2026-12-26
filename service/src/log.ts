@@ -25,6 +25,8 @@ export const events = [
   "session-gone",
   "session-told-interjecting",
   "session-told-failed",
+  "session-reminded",
+  "session-remind-failed",
   "interject-capped",
   "interject-failed",
   "launcher-failed",

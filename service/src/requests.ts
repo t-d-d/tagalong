@@ -37,7 +37,7 @@ import {
   setToInterject,
 } from "./prompts.ts";
 import { OUTGOING, keepLink, newLinkId } from "./outgoing.ts";
-import { lookAway } from "./relay.ts";
+import { gone, lookAway } from "./relay.ts";
 import { sessionFor } from "./replies.ts";
 import type { Serial } from "./run.ts";
 import {
@@ -374,7 +374,7 @@ async function turn(
 }
 
 /** Whether a Claude is defined read-write now, whatever it was when it was asked. */
-const readWriteNow = (
+export const readWriteNow = (
   claude: string,
   deps: Pick<RequestDeps, "groups">,
 ): boolean => deps.groups.config.claudes.get(claude)?.access === "read-write";
@@ -407,6 +407,11 @@ async function deliver(
           sender: asked.request.sender,
           content: asked.request.content,
         };
+  // A reaction that only acknowledges needs nothing posted, so it gets no reminder.
+  const kind = {
+    interjecting,
+    remind: request !== null && reaction === undefined,
+  };
   const key = threadKey(chat, claude.name);
   const thread = deps.state.state.threads[key] ?? {
     session: null,
@@ -631,7 +636,7 @@ async function deliver(
           untold: !existing.tags,
         });
     // Noted before it goes, so its user event is known however soon it is read.
-    const delivery = deliveryOf(text, request, now, interjecting);
+    const delivery = deliveryOf(text, request, now, kind);
     const drop = () => {
       existing.deliveries = existing.deliveries.filter(
         (each) => each !== delivery,
@@ -648,7 +653,8 @@ async function deliver(
     } catch (error) {
       // It may have arrived all the same, so an attached session keeps the
       // record that it has heard this chat (#23).
-      if (existing.attached) delivery.answered = true;
+      if (existing.attached)
+        Object.assign(delivery, { answered: true, remind: false });
       else drop();
       deps.state.save();
       throw error;
@@ -675,9 +681,9 @@ async function deliver(
     // with the conversation carried over.
     log.info("session-gone", { session: id, claude: claude.name });
     drop();
-    existing.waiting = false;
     // The owner chose that session, so tagalong puts none in its place (#23).
     if (existing.attached) {
+      await gone(id, existing, deps);
       deps.state.save();
       if (request !== null)
         await deps.bridge.send(
@@ -688,6 +694,8 @@ async function deliver(
       return;
     }
     thread.carry = id;
+    // Whoever still waits on the old one is told.
+    await gone(id, existing, deps);
     // Kept, so the session that starts once it is defined again carries it.
     deps.state.save();
     if (await environmentGone()) return;
@@ -729,7 +737,7 @@ async function deliver(
     cursor: null,
     waiting: true,
     nudged: false,
-    deliveries: [deliveryOf(prompt, request, now, interjecting)],
+    deliveries: [deliveryOf(prompt, request, now, kind)],
     link: null,
     tags: true,
     attached: false,

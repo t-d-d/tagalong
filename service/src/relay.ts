@@ -10,14 +10,18 @@ import type { Bridge, Quote } from "./bridge.ts";
 import { type ClaudeApi, type Payload, textOf } from "./claude-api.ts";
 import { sessionLink, toWhatsApp } from "./format.ts";
 import type { GroupsStore } from "./groups.ts";
-import { errorFields, log } from "./log.ts";
+import { HttpError, errorFields, log } from "./log.ts";
 import {
   type Post,
   answering,
+  asksIn,
   busy,
+  close,
   forChat,
   heard,
   messageFor,
+  spoke,
+  waitedOn,
 } from "./mailbox.ts";
 import { sendUploads } from "./outgoing.ts";
 import { answerText } from "./prompts.ts";
@@ -41,21 +45,17 @@ export interface RelayDeps {
   now: () => number;
   /** Sessions with a message on its way in, left alone until it is. */
   sending: Set<string>;
+  /** Sessions being read now, which a reminder waits for (reminding.ts). */
+  reading: Set<string>;
   /** Requests, by eyesKey, still being delivered to their Claudes: their 👀 stays. */
   asking: Set<string>;
   /** Where a session's uploads are, and where the bridge sends files from; none without a bucket. */
   files?: { aws: Aws; bucket: string; outboxDir: string };
 }
 
-/** The asks these deliveries carry. */
-const asksOf = (deliveries: Delivery[]): Quote[] =>
-  deliveries.flatMap((delivery) =>
-    delivery.ask === null ? [] : [delivery.ask],
-  );
-
 /** The ask an answer to these deliveries replies to: the latest they carry. */
 const latestAsk = (deliveries: Delivery[]): Quote | undefined =>
-  deliveries.findLast((delivery) => delivery.ask !== null)?.ask ?? undefined;
+  deliveries.flatMap(asksIn).at(-1);
 
 /** How many answered deliveries a session keeps. */
 const KEPT = 20;
@@ -104,7 +104,7 @@ export async function check(
   await look(id, session, deps);
   // Every delivery still waiting is kept, and the latest answered ones, so
   // a late answer to one still finds it.
-  const answered = session.deliveries.filter((delivery) => delivery.answered);
+  const answered = session.deliveries.filter((delivery) => !waitedOn(delivery));
   const old = new Set(answered.slice(0, -KEPT));
   session.deliveries = session.deliveries.filter(
     (delivery) => !old.has(delivery),
@@ -120,7 +120,7 @@ function turnOver(session: SessionState): void {
 
 /**
  * A result ends a turn. The deliveries it lists are answered and their 👀
- * comes off. Its text repeats the Claude's last message, so it posts
+ * comes off, unless a reminder is due (reminding.ts). Its text repeats the Claude's last message, so it posts
  * nothing; a failed turn that took a request gets tagalong's notice.
  */
 async function end(
@@ -130,10 +130,12 @@ async function end(
   deps: RelayDeps,
 ): Promise<void> {
   const answers = answering(session, event.user_message_uuids ?? []) ?? [];
-  for (const delivery of answers) delivery.answered = true;
+  for (const delivery of answers) close(delivery);
   const failed =
     event.is_error === true ||
     (event.subtype !== undefined && event.subtype !== "success");
+  // A failed turn is told, not reminded about.
+  if (failed) for (const delivery of answers) delivery.remind = false;
   // Nobody waits on an interjecting delivery, so its failure is not told.
   const asked = answers.filter((delivery) => !delivery.interjecting);
   if (failed && asked.length > 0)
@@ -144,7 +146,58 @@ async function end(
       asked,
       deps,
     );
-  await lookAway(session.chat, asksOf(answers), deps);
+  await lookAway(session.chat, answers.flatMap(asksIn), deps);
+}
+
+type FinishDeps = Pick<RelayDeps, "bridge" | "state" | "store" | "asking">;
+
+/** A session is over: it is read no more, and whoever still waits on it is told what became of it. */
+async function finish(
+  id: string,
+  session: SessionState,
+  what: string,
+  deps: FinishDeps,
+): Promise<void> {
+  session.waiting = false;
+  // One due a reminder is told of too: nothing can remind the Claude now.
+  const left = session.deliveries.filter(waitedOn);
+  for (const delivery of left)
+    Object.assign(delivery, { answered: true, remind: false });
+  const told = left.filter((delivery) => !delivery.interjecting);
+  if (told.length > 0)
+    await notice(
+      id,
+      session,
+      `⚠️ The session ${what} without a reply.`,
+      told,
+      deps,
+    );
+  await lookAway(session.chat, left.flatMap(asksIn), deps);
+}
+
+/**
+ * The CLI or the sessions API found a session gone. If someone still waits on
+ * it, it is read once more, which posts what it left and tells them. One that
+ * was deleted can never be read, so they are told here.
+ */
+export async function gone(
+  id: string,
+  session: SessionState,
+  deps: FinishDeps & Pick<RelayDeps, "api">,
+): Promise<void> {
+  session.waiting = busy(session);
+  if (!session.waiting) return;
+  try {
+    await deps.api.record(id);
+  } catch (error) {
+    // Any other failure may pass, so the next read looks again.
+    if (!(error instanceof HttpError) || error.status !== 404) return;
+    try {
+      await finish(id, session, "was deleted", deps);
+    } catch (failed) {
+      log.warn("bridge-unreachable", errorFields(failed));
+    }
+  }
 }
 
 /** tagalong's own word on these deliveries, under the Claude's name, as a reply to the latest ask. */
@@ -153,7 +206,7 @@ async function notice(
   session: SessionState,
   text: string,
   deliveries: Delivery[],
-  deps: RelayDeps,
+  deps: Pick<RelayDeps, "bridge" | "state" | "store">,
 ): Promise<void> {
   const message = answerText(session.claude, text);
   await deps.bridge.send(session.chat, message, latestAsk(deliveries));
@@ -201,17 +254,12 @@ async function look(
   // A turn that ended with no result.
   if (ended || status === "idle") turnOver(session);
   if (ended) {
-    session.waiting = false;
-    for (const delivery of waiting) delivery.answered = true;
-    if (asked.length > 0)
-      await notice(
-        id,
-        session,
-        `⚠️ The session ${status === "failed" ? "failed" : "was archived"} without a reply.`,
-        asked,
-        deps,
-      );
-    await lookAway(session.chat, asksOf(waiting), deps);
+    await finish(
+      id,
+      session,
+      status === "failed" ? "failed" : "was archived",
+      deps,
+    );
     return;
   }
   if (status === "idle") {
@@ -221,8 +269,8 @@ async function look(
     // saved before turns were noted as begun, is treated the same.
     const over = waiting.filter((delivery) => delivery.started);
     for (const delivery of waiting) delivery.started = true;
-    for (const delivery of over) delivery.answered = true;
-    await lookAway(session.chat, asksOf(over), deps);
+    for (const delivery of over) close(delivery);
+    await lookAway(session.chat, over.flatMap(asksIn), deps);
   }
   if (!current(id, session, deps) && !busy(session)) {
     session.waiting = false;
@@ -239,7 +287,8 @@ async function look(
 
 /**
  * Take tagalong's 👀 off each of these asks that no delivery, in any
- * session, still waits on, once all its Claudes have their deliveries.
+ * session, still waits on or is due a reminder of, once all its Claudes have
+ * their deliveries.
  * One a Claude's reaction replaced is left.
  */
 export async function lookAway(
@@ -255,7 +304,9 @@ export async function lookAway(
       (session) =>
         session.chat === chat &&
         session.deliveries.some(
-          (delivery) => !delivery.answered && delivery.ask?.id === ask.id,
+          (delivery) =>
+            waitedOn(delivery) &&
+            asksIn(delivery).some(({ id }) => id === ask.id),
         ),
     );
     if (waited) continue;
@@ -282,14 +333,17 @@ async function postTagged(
   const { posts, unclosed } = forChat(text);
   if (unclosed) log.warn("session-unclosed-tag", { session: id });
   let posted = false;
+  // The requests that were due a reminder until one of these reached the chat.
+  const told: Quote[] = [];
   for (const each of posts) {
     try {
-      await say(id, session, each, deps);
+      await say(id, session, each, told, deps);
       posted = true;
     } catch (error) {
       log.warn("bridge-unreachable", errorFields(error));
     }
   }
+  await lookAway(session.chat, told, deps);
   if (!posted || deps.files === undefined || session.link === null) return;
   // What the session uploaded with its link since its last message was posted.
   await sendUploads(session.chat, session.link, {
@@ -300,12 +354,15 @@ async function postTagged(
 
 /**
  * One tagged message: a reaction on the line it replies to for one emoji,
- * otherwise a message, a reply to that line while the chat knows it.
+ * otherwise a message, a reply to that line while the chat knows it. Once it
+ * reaches the chat, whatever fails after, no request the Claude had is due a
+ * reminder: those that were go in `told`.
  */
 async function say(
   id: string,
   session: SessionState,
   post: Post,
+  told: Quote[],
   deps: RelayDeps,
 ): Promise<void> {
   const line =
@@ -321,19 +378,21 @@ async function say(
         };
   if (post.kind === "reaction" && target !== undefined) {
     await deps.bridge.react(session.chat, target, post.text);
+    told.push(...spoke(session));
     // It replaces tagalong's 👀, if the message had one.
     unsee(deps.state.state, session.chat, target.id);
     log.info("session-relayed", { session: id, reaction: true });
-  } else {
-    const words = toWhatsApp(post.text);
-    const message = words === "" ? "" : answerText(session.claude, words);
-    if (message !== "") {
-      await deps.bridge.send(session.chat, message, target);
-      session.posted = true;
-      remember(deps.state.state, deps.store, session.chat, message, id);
-    }
-    log.info("session-relayed", { session: id, chars: message.length });
+    return;
   }
+  const words = toWhatsApp(post.text);
+  const message = words === "" ? "" : answerText(session.claude, words);
+  if (message !== "") {
+    await deps.bridge.send(session.chat, message, target);
+    session.posted = true;
+    told.push(...spoke(session));
+    remember(deps.state.state, deps.store, session.chat, message, id);
+  }
+  log.info("session-relayed", { session: id, chars: message.length });
 }
 
 let polling = false;
@@ -355,10 +414,13 @@ export async function poll(deps: RelayDeps): Promise<void> {
         continue;
       // A session not running waits for its next read.
       if (deps.now() < session.readAt) continue;
+      deps.reading.add(id);
       try {
         await check(id, session, deps);
       } catch (error) {
         log.warn("session-poll-failed", { session: id, ...errorFields(error) });
+      } finally {
+        deps.reading.delete(id);
       }
     }
     deps.state.save();

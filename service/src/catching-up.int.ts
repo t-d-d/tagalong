@@ -22,6 +22,8 @@ const SECOND = "01SessionBbbbbbbbbbbbbbb";
 const NOTE = "came in before or around your last post";
 const HOUR = 3_600_000;
 const PASSES = [assistant("Nothing to add."), result("Nothing to add.")];
+/** A turn that posts no message, but a reaction, so its request gets no reminder (#182). */
+const REACTS = answer("👍");
 
 let h: Harness | undefined;
 afterEach(async () => {
@@ -175,10 +177,14 @@ describe("catching up just after a post (#181)", () => {
     await says(t, "m1", MEMBER, "actually make it Monday");
     does(t, PASSES);
     await tick(t);
+    // The reminder of the request (#182), which ends in nothing too.
+    does(t, PASSES);
+    await tick(t);
     does(t, selfAnswer("👍", "m1"));
     await tick(t);
     await tick(t);
-    expect(followUps(t)).toEqual([]);
+    expect(followUps(t)).toHaveLength(1);
+    expect(followUps(t)[0]).not.toContain(NOTE);
   });
 
   it("is not caused by a Claude, a command or someone who may not ask, nor by what is said after the look", async () => {
@@ -213,7 +219,7 @@ describe("catching up just after a post (#181)", () => {
     await tick(t);
     await tick(t);
     expect(followUps(t)).toHaveLength(1);
-    does(t, [{ ...result(""), user_message_uuids: ["u2"] }]);
+    does(t, REACTS);
     await tick(t);
     expect(followUps(t)).toHaveLength(1);
   });
@@ -481,7 +487,7 @@ describe("catching up just after a post (#181)", () => {
     };
     await says(t, "r2", MEMBER, "@podstow and book a room");
     expect(followUps(t)[0]).not.toContain("said as it went in");
-    does(t, PASSES);
+    does(t, REACTS);
     await tick(t);
     expect(followUps(t)).toHaveLength(2);
     expect(followUps(t)[1]).toContain("said as it went in");
@@ -489,7 +495,7 @@ describe("catching up just after a post (#181)", () => {
 
   it("gives a request what was said while its files were fetched, but leaves a file sent meanwhile for later", async () => {
     const t = await asked({ env: { ATTACHMENTS_BUCKET: "files" } });
-    does(t, PASSES);
+    does(t, REACTS);
     await tick(t);
     for (const [id, bytes] of [
       ["v1", "first note"],
