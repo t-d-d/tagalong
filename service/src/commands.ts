@@ -26,8 +26,15 @@ import {
 } from "./groups.ts";
 import { sessionNamed } from "./format.ts";
 import { CommandError, HttpError, errorFields, log } from "./log.ts";
+import { busy } from "./mailbox.ts";
 import { type People, userPart } from "./people.ts";
-import { type State, type StateStore, attachedTo, threadKey } from "./state.ts";
+import {
+  type SessionState,
+  type State,
+  type StateStore,
+  attachedTo,
+  threadKey,
+} from "./state.ts";
 import { type WhatsAppStore, timeOf } from "./store.ts";
 
 export const VERBS = [
@@ -414,17 +421,26 @@ async function attach(
     throw new CommandError(
       `@${name} is read-only, and I can't hold a session you started to that. Attach it to a read-write Claude.`,
     );
-  // Another chat's session has heard that chat, and one session is one Claude.
-  const inUse = () => {
+  // A session that has heard one chat never goes to another, and one session
+  // is one Claude. One attached elsewhere and let go of before anything was
+  // delivered to it has heard nothing.
+  const refuseUsed = () => {
     const { sessions, threads } = deps.state.state;
+    if (Object.values(threads).some((thread) => thread.session === id))
+      throw new CommandError(
+        "that session is already in use by a Claude, here or elsewhere.",
+      );
     const known = sessions[id];
-    return (
-      (known !== undefined && known.chat !== chat) ||
-      Object.values(threads).some((thread) => thread.session === id)
-    );
+    if (
+      known !== undefined &&
+      known.chat !== chat &&
+      !(known.attached && known.deliveries.length === 0)
+    )
+      throw new CommandError(
+        "that session has heard another chat, so it can't be used in this one.",
+      );
   };
-  const used = "that session is already in use by a Claude, here or elsewhere.";
-  if (inUse()) throw new CommandError(used);
+  refuseUsed();
   let status: string;
   try {
     ({ status } = await deps.api.record(id));
@@ -443,28 +459,44 @@ async function attach(
       `that session ${status === "failed" ? "failed" : "is archived"}.`,
     );
   const cursor = await deps.api.latest(id);
-  if (inUse()) throw new CommandError(used);
+  refuseUsed();
   const { state } = deps.state;
-  // One let go of in this chat with a turn still open is read on from there.
   const before = state.sessions[id];
-  const open = before?.waiting === true ? before : undefined;
-  state.sessions[id] = {
+  // Its answer would be posted under this Claude's name.
+  if (before !== undefined && before.claude !== name && busy(before))
+    throw new CommandError(
+      `that session is still answering @${before.claude}. Try again once it has.`,
+    );
+  // One let go of in this chat with a turn still open is read on from there,
+  // and so is one a delivery is still going into.
+  const open =
+    before?.claude === name && (before.waiting || busy(before))
+      ? before
+      : undefined;
+  const session: SessionState = {
     chat,
     claude: name,
     cursor: open === undefined ? cursor : open.cursor,
     // A new one is read once something is delivered to it.
     waiting: open !== undefined,
     nudged: false,
-    deliveries: open?.deliveries ?? [],
+    // Kept once answered too: they show that it has heard this chat.
+    deliveries: before?.deliveries ?? [],
     link: open?.link ?? null,
     tags: false,
     attached: true,
     idle: 0,
     readAt: 0,
   };
-  state.threads[threadKey(chat, name)] = {
+  // Changed in place: a read or a delivery under way holds the same object.
+  state.sessions[id] =
+    before === undefined ? session : Object.assign(before, session);
+  const key = threadKey(chat, name);
+  state.threads[key] = {
     session: id,
-    heard: 0,
+    // Kept, so an interjecting Claude is not given again what it has heard.
+    // The first delivery briefs the session with the last messages anyway.
+    heard: state.threads[key]?.heard ?? 0,
     version: "",
     carry: null,
   };

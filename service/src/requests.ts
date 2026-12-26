@@ -96,7 +96,11 @@ export function repliedTo(
     session.chat === payload.chatJID &&
     session.claude !== ""
   )
-    return session.claude;
+    // The answer's own name first: its session may since have been attached
+    // to another Claude here (#23).
+    return (
+      (quoted === undefined ? undefined : answerBy(quoted)) ?? session.claude
+    );
   return quoted === undefined ? undefined : answerBy(quoted);
 }
 
@@ -357,6 +361,12 @@ async function turn(
   }
 }
 
+/** Whether a Claude is defined read-write now, whatever it was when it was asked. */
+const readWriteNow = (
+  claude: string,
+  deps: Pick<RequestDeps, "groups">,
+): boolean => deps.groups.config.claudes.get(claude)?.access === "read-write";
+
 async function deliver(
   chat: string,
   claude: Claude,
@@ -416,8 +426,13 @@ async function deliver(
       ? undefined
       : deps.state.state.sessions[thread.session];
   // tagalong sets no permission mode in an attached session, so it can never
-  // hold one to read-only (#23).
-  if (existing?.attached === true && claude.access !== "read-write") {
+  // hold one to read-only (#23). Read-only when it was asked counts, since
+  // more people may have been able to ask it then, and so does read-only now:
+  // a command may have changed it while this delivery waited its turn.
+  if (
+    existing?.attached === true &&
+    (claude.access !== "read-write" || !readWriteNow(claude.name, deps))
+  ) {
     log.info("request-ignored", { why: "attached-read-only" });
     if (request !== null)
       await deps.bridge.send(
@@ -511,8 +526,13 @@ async function deliver(
       if (link.given) link.kept.given = now;
     }
     // An owner attached a session while this went in: that one stays (#23).
+    // One that fresh or update let go of while this went in stays let go.
     const current = deps.state.state.threads[key];
-    if (current === undefined || current === thread)
+    const kept =
+      session === existing
+        ? current === thread && thread.session === id
+        : current === undefined || current === thread;
+    if (kept)
       deps.state.state.threads[key] = {
         session: id,
         heard: at,
@@ -570,7 +590,11 @@ async function deliver(
     try {
       sent = await deps.cli.run(() => deps.cloud.send(id, text));
     } catch (error) {
-      drop();
+      // It may have arrived all the same, so an attached session keeps the
+      // record that it has heard this chat (#23).
+      if (existing.attached) delivery.answered = true;
+      else drop();
+      deps.state.save();
       throw error;
     } finally {
       deps.sending.delete(id);
@@ -681,19 +705,21 @@ async function deliver(
  * interjecting on or off for it, with only that line (who-can-use-it.md).
  * It is not a delivery: it gets no 👀, counts toward no hourly limit, and
  * moves nothing on, so what was said goes in with the next delivery.
- * Nothing is sent for a Claude with no running session there. Run in turn
- * with deliveries, so it never goes in beside one.
+ * Nothing is sent for a Claude with no running session there, or into an
+ * attached one while its Claude is read-only (#23). Run in turn with
+ * deliveries, so it never goes in beside one.
  */
 export async function tellInterjecting(
   chat: string,
   claude: string,
   on: boolean,
-  deps: Pick<RequestDeps, "state" | "cloud" | "cli" | "sending">,
+  deps: Pick<RequestDeps, "groups" | "state" | "cloud" | "cli" | "sending">,
 ): Promise<void> {
   const id = deps.state.state.threads[threadKey(chat, claude)]?.session;
   if (id === null || id === undefined) return;
   const session = deps.state.state.sessions[id];
   if (session?.waiting !== true) return;
+  if (session.attached && !readWriteNow(claude, deps)) return;
   deps.sending.add(id);
   try {
     const sent = await deps.cli.run(() =>

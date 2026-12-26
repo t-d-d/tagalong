@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { type Harness, harness } from "../../test/app-harness.ts";
 import { GROUP, MEMBER, OTHER_GROUP, OWNER } from "../../test/bridge-db.ts";
 import { answer, assistant, tagged } from "../../test/fake-claude-api.ts";
+import type { Payload } from "./webhook.ts";
 
 const MINE = "01SessionMineaaaaaaaaaaa";
 const OWN = "01SessionOwnbbbbbbbbbbbb";
@@ -26,6 +27,30 @@ async function says(
   t.db.message({ id, chat, sender, content, at: t.clock.now });
   await t.deliver({ messageId: id, sender, content, chatJID: chat });
 }
+
+const payload = (fields: {
+  messageId: string;
+  sender: string;
+  content: string;
+}): Payload => ({
+  chatJID: GROUP,
+  isFromMe: false,
+  mentionedJids: [],
+  ...fields,
+});
+
+/** An owner's command sent while a delivery is on its way, once it is answered. */
+async function command(t: Harness, id: string, content: string) {
+  t.clock.now += 1000;
+  t.db.message({ id, chat: GROUP, sender: OWNER, content, at: t.clock.now });
+  const sent = t.bridge.sent.length;
+  t.app.onPayload(payload({ messageId: id, sender: OWNER, content }));
+  while (t.bridge.sent.length === sent)
+    await new Promise((resolve) => setTimeout(resolve, 5));
+}
+
+/** Every request queued so far is done: a look at interjecting queues behind them. */
+const landed = (t: Harness) => t.app.interjectOnce();
 
 async function poll(t: Harness) {
   t.clock.now += 1000;
@@ -240,5 +265,169 @@ describe("attaching a session an owner started", () => {
     expect(t.app.parts.state.state.threads[`${GROUP} podstow`]?.session).toBe(
       MINE,
     );
+  });
+
+  it("stays let go when fresh runs while a delivery is going in", async () => {
+    const t = (h = await harness());
+    session(t);
+    await says(t, "c1", OWNER, `@claude attach podstow ${LINK}`);
+    t.fake.during = () => {
+      t.fake.during = undefined;
+      return command(t, "c2", "@claude fresh podstow");
+    };
+    await says(t, "r1", MEMBER, "@podstow hi");
+    await landed(t);
+    t.fake.launches.push(OWN);
+    await says(t, "r2", MEMBER, "@podstow hi again");
+    expect(followUps(t)).toHaveLength(1);
+    expect(launches(t)).toHaveLength(1);
+  });
+
+  it("delivers nothing when its Claude became read-only while the request waited", async () => {
+    const t = (h = await harness());
+    session(t);
+    await says(t, "c1", OWNER, `@claude attach podstow ${LINK}`);
+    // The first ask is going in while the second waits its turn.
+    t.fake.during = async () => {
+      t.fake.during = undefined;
+      t.clock.now += 1000;
+      const ask = { sender: MEMBER, content: "@podstow and this?" };
+      t.db.message({ id: "r2", chat: GROUP, at: t.clock.now, ...ask });
+      t.app.onPayload(payload({ messageId: "r2", ...ask }));
+      await command(t, "c2", "@claude define podstow read-only");
+    };
+    await says(t, "r1", MEMBER, "@podstow hi");
+    await landed(t);
+    expect(followUps(t)).toHaveLength(1);
+    expect(last(t)).toContain("@podstow is read-only, but");
+  });
+
+  it("is not told of interjecting while its Claude is defined read-only", async () => {
+    const t = (h = await harness());
+    session(t);
+    await says(t, "c1", OWNER, `@claude attach podstow ${LINK}`);
+    await says(t, "r1", MEMBER, "@podstow hi");
+    await says(t, "c2", OWNER, "@claude define podstow read-only");
+    await says(t, "c3", OWNER, "@claude interject podstow on");
+    expect(followUps(t)).toHaveLength(1);
+  });
+
+  it("does not interject on what its Claude heard before it was attached", async () => {
+    const t = (h = await harness());
+    session(t);
+    session(t, OWN);
+    t.fake.launches.push(OWN);
+    await says(t, "c1", OWNER, "@claude interject podstow on");
+    await says(t, "r1", MEMBER, "@podstow hi");
+    await poll(t);
+    await says(t, "c2", OWNER, `@claude attach podstow ${LINK}`);
+    t.clock.now += t.env.INTERJECT_QUIET_MS;
+    await t.app.interjectOnce();
+    expect(followUps(t)).toEqual([]);
+    await says(t, "m1", MEMBER, "lunch?");
+    t.clock.now += t.env.INTERJECT_QUIET_MS;
+    await t.app.interjectOnce();
+    expect(followUps(t)).toHaveLength(1);
+  });
+
+  it("posts the answer to a delivery that was going in as it was attached again", async () => {
+    const t = (h = await harness());
+    session(t, MINE, [answer("Hello.")]);
+    await says(t, "c1", OWNER, `@claude attach podstow ${LINK}`);
+    t.fake.during = async () => {
+      t.fake.during = undefined;
+      await command(t, "c2", "@claude fresh podstow");
+      await command(t, "c3", `@claude attach podstow ${LINK}`);
+    };
+    await says(t, "r1", MEMBER, "@podstow hi");
+    await landed(t);
+    await poll(t);
+    expect(last(t)).toBe("*podstow:* Hello.");
+  });
+
+  it("asks the Claude that wrote an answer after its session goes to another", async () => {
+    const t = (h = await harness());
+    session(t, MINE, [answer("Hello.")]);
+    t.fake.launches.push(OWN);
+    await says(t, "c1", OWNER, `@claude attach podstow ${LINK}`);
+    await says(t, "r1", MEMBER, "@podstow hi");
+    await poll(t);
+    t.clock.now += 60_000;
+    await poll(t);
+    await says(t, "c2", OWNER, "@claude define ops o/r read-write");
+    await says(t, "c3", OWNER, "@claude add ops");
+    await says(t, "c4", OWNER, "@claude fresh podstow");
+    await says(t, "c5", OWNER, `@claude attach ops ${LINK}`);
+    expect(last(t)).toContain("@ops now uses that session");
+    t.clock.now += 1000;
+    t.db.message({
+      id: "r2",
+      chat: GROUP,
+      sender: OWNER,
+      content: "and then?",
+      at: t.clock.now,
+    });
+    await t.deliver({
+      messageId: "r2",
+      sender: OWNER,
+      content: "and then?",
+      quotedIsFromMe: true,
+      quotedContent: "*podstow:* Hello.",
+    });
+    expect(launches(t)).toHaveLength(1);
+    expect(followUps(t)).toHaveLength(1);
+  });
+
+  it("is not given to another Claude while it is still answering one", async () => {
+    const t = (h = await harness());
+    session(t);
+    await says(t, "c1", OWNER, `@claude attach podstow ${LINK}`);
+    await says(t, "r1", MEMBER, "@podstow hi");
+    await says(t, "c2", OWNER, "@claude fresh podstow");
+    await says(t, "c3", OWNER, "@claude define ops o/r read-write");
+    await says(t, "c4", OWNER, "@claude add ops");
+    await says(t, "c5", OWNER, `@claude attach ops ${LINK}`);
+    expect(last(t)).toContain("still answering @podstow");
+    t.api.sessions.get(MINE)?.events.push(...answer("Hello."));
+    await poll(t);
+    expect(last(t)).toBe("*podstow:* Hello.");
+  });
+
+  it("counts as having heard a chat when a delivery failed, since it may have arrived", async () => {
+    const t = (h = await harness());
+    session(t);
+    await says(t, "c1", OWNER, `@claude attach podstow ${LINK}`);
+    t.fake.during = () => Promise.reject(new Error("timed out"));
+    await says(t, "r1", MEMBER, "@podstow hi");
+    t.fake.during = undefined;
+    await says(t, "c2", OWNER, "@claude fresh podstow");
+    await says(t, "c3", OWNER, "@claude add podstow", OTHER_GROUP);
+    await says(t, "c4", OWNER, `@claude attach podstow ${LINK}`, OTHER_GROUP);
+    expect(last(t)).toContain("has heard another chat");
+  });
+
+  it("can go to another chat once let go, unless it has heard this one", async () => {
+    const t = (h = await harness());
+    session(t);
+    session(t, OWN);
+    await says(t, "c1", OWNER, "@claude add podstow", OTHER_GROUP);
+    await says(t, "c2", OWNER, `@claude attach podstow ${LINK}`);
+    await says(t, "c3", OWNER, "@claude fresh podstow");
+    await says(t, "c4", OWNER, `@claude attach podstow ${LINK}`, OTHER_GROUP);
+    expect(last(t)).toContain("@podstow now uses that session");
+
+    const own = `session_${OWN}`;
+    await says(t, "c5", OWNER, `@claude attach podstow ${own}`);
+    await says(t, "r1", MEMBER, "@podstow hi");
+    t.api.sessions.get(OWN)?.events.push(...answer("Hello."));
+    await poll(t);
+    await says(t, "c6", OWNER, "@claude fresh podstow");
+    t.clock.now += 60_000;
+    await poll(t);
+    // Attached here again, it has still heard this chat.
+    await says(t, "c7", OWNER, `@claude attach podstow ${own}`);
+    await says(t, "c8", OWNER, "@claude fresh podstow");
+    await says(t, "c9", OWNER, `@claude attach podstow ${own}`, OTHER_GROUP);
+    expect(last(t)).toContain("has heard another chat");
   });
 });
