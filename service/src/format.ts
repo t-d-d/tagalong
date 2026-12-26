@@ -12,6 +12,14 @@ export function lastSession(text: string | undefined): string | null {
   return matches.at(-1)?.[1] ?? null;
 }
 
+// A word that is only a session's id or its claude.ai link.
+const NAMED =
+  /^(?:(?:https:\/\/)?claude\.ai\/(?:[\w-]+\/)*)?session_([A-Za-z0-9]{8,128})\/?(?:[?#]\S*)?$/u;
+
+/** The session a word names, without its prefix, or undefined for any other word. */
+export const sessionNamed = (word: string): string | undefined =>
+  NAMED.exec(word)?.[1];
+
 export const sessionLink = (id: string): string =>
   `claude.ai/code/session_${id}`;
 

@@ -415,6 +415,18 @@ async function deliver(
     thread.session === null
       ? undefined
       : deps.state.state.sessions[thread.session];
+  // tagalong sets no permission mode in an attached session, so it can never
+  // hold one to read-only (#23).
+  if (existing?.attached === true && claude.access !== "read-write") {
+    log.info("request-ignored", { why: "attached-read-only" });
+    if (request !== null)
+      await deps.bridge.send(
+        chat,
+        `@${claude.name} is read-only, but the session attached to it may not be. An owner can define it read-write, or let go of the session with \`@claude fresh ${claude.name}\`.`,
+        request,
+      );
+    return;
+  }
   // Checked before its files are taken, so they wait for the session that
   // starts once it is defined again.
   if (existing === undefined && (await environmentGone())) return;
@@ -498,27 +510,50 @@ async function deliver(
       session.link = link.kept;
       if (link.given) link.kept.given = now;
     }
-    deps.state.state.threads[key] = {
-      session: id,
-      heard: at,
-      version,
-      carry: null,
-    };
+    // An owner attached a session while this went in: that one stays (#23).
+    const current = deps.state.state.threads[key];
+    if (current === undefined || current === thread)
+      deps.state.state.threads[key] = {
+        session: id,
+        heard: at,
+        version,
+        carry: null,
+      };
     deps.state.save();
+  };
+
+  const opening = {
+    claude,
+    chatName: deps.store.chatName(chat) ?? group.label,
+    others: group.claudes.filter((other) => other !== claude.name),
+    interjecting: setTo,
+    files: heard,
   };
 
   if (thread.session !== null && existing !== undefined) {
     const id = thread.session;
+    // An attached session's first delivery briefs it, as a new session's does.
+    const brief = existing.attached && !existing.tags;
     // Everything said since this Claude's last message, not only the last few.
-    const said = conversation(lines, thread.heard, deps.env.HISTORY * 3);
+    const said = brief
+      ? conversation(lines, 0, deps.env.HISTORY)
+      : conversation(lines, thread.heard, deps.env.HISTORY * 3);
     labelAsk();
     const kept = await linkFor(existing.link);
     const told = tell(kept);
-    const text = followUp(claude.name, said, told, {
-      interjecting: setTo,
-      files: heard,
-      untold: !existing.tags,
-    });
+    const text = brief
+      ? firstPrompt({
+          ...opening,
+          attached: true,
+          carried: "",
+          conversation: said,
+          ask: told,
+        })
+      : followUp(claude.name, said, told, {
+          interjecting: setTo,
+          files: heard,
+          untold: !existing.tags,
+        });
     // Noted before it goes, so its user event is known however soon it is read.
     const delivery = deliveryOf(text, request, now, interjecting);
     const drop = () => {
@@ -560,6 +595,17 @@ async function deliver(
     log.info("session-gone", { session: id, claude: claude.name });
     drop();
     existing.waiting = false;
+    // The owner chose that session, so tagalong puts none in its place (#23).
+    if (existing.attached) {
+      deps.state.save();
+      if (request !== null)
+        await deps.bridge.send(
+          chat,
+          `The session attached to @${claude.name} is archived or gone. An owner can attach another with \`@claude attach ${claude.name} <session link>\`, or let it start its own with \`@claude fresh ${claude.name}\`.`,
+          request,
+        );
+      return;
+    }
     thread.carry = id;
     // Kept, so the session that starts once it is defined again carries it.
     deps.state.save();
@@ -586,14 +632,10 @@ async function deliver(
   );
   const told = tell(kept);
   const prompt = firstPrompt({
-    claude,
-    chatName: deps.store.chatName(chat) ?? group.label,
-    others: group.claudes.filter((other) => other !== claude.name),
+    ...opening,
     carried,
-    interjecting: setTo,
     conversation: said,
     ask: told,
-    files: heard,
   });
   const name =
     ask === undefined
@@ -609,6 +651,7 @@ async function deliver(
     deliveries: [deliveryOf(prompt, request, now, interjecting)],
     link: null,
     tags: true,
+    attached: false,
     idle: 0,
     readAt: 0,
   };

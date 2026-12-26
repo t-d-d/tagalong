@@ -75,6 +75,11 @@ there and who may ask them.
   is, whatever it says.
 - At most MAX_PER_HOUR turns start or continue a session in an hour,
   counting each Claude asked.
+- Everyone who may ask a Claude with an attached session can reach what
+  that session can, its connectors included. tagalong sets no permission
+  mode in it, so only a read-write Claude may have one, and it is given
+  nothing while its Claude is defined read-only. Attaching one names who
+  may ask, and allowing someone says what they get.
 - groups.json is checked by its schema before it is written. A change
   that does not pass writes nothing.
 
@@ -115,3 +120,5 @@ interjecting on or off tells its running session at once, since 31
 October 2026, at the owner's request (#94).
 A Claude hears everyone in its chat, each line marked with whether its
 sender may ask it, since 31 October 2026, at the owner's request (#84).
+An owner can attach a session they started, with its connectors, since 26
+December 2026, at the owner's request (#23).

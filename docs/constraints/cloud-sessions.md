@@ -1,6 +1,6 @@
 # Cloud sessions
 Relevance: Starting a session, sending it a follow-up, reading its answer, or environments: service/launch.py, service/src/cloud.ts, service/src/claude-api.ts, service/src/relay.ts, service/src/requests.ts
-Decision: Each Claude keeps one running session per chat, started with claude --cloud in a terminal; answers are read from the sessions API the CLI uses.
+Decision: Each Claude keeps one running session per chat, started with claude --cloud or attached by an owner; answers are read from the CLI's sessions API.
 
 Why: claude --cloud is the supported way to start a cloud session, and
 it needs a terminal. The CLI's own sessions endpoints give each turn's
@@ -36,6 +36,13 @@ result, so nothing has to be scraped or posted back by the session.
   it was written, or its result when none had one. The new session gets that
   and everything said in the chat since. Only @claude fresh starts a
   Claude over, with the chat's last HISTORY messages.
+- An owner may attach a session they started to a Claude in one chat.
+  tagalong delivers into it and reads it as it does its own, from its
+  latest event when it was attached, so nothing it wrote before is
+  posted. Its first delivery is the brief a new session gets. It serves
+  one Claude in one chat. tagalong starts nothing in its place: when it
+  is archived or gone the chat is told, @claude update refuses, and
+  @claude fresh lets go of it with nothing carried over.
 - Each answer is remembered by the id the bridge stored it under and by
   a hash of its text, so a reply to it reaches the Claude that wrote
   it. An older answer with a session link in it still works.
@@ -126,6 +133,8 @@ result, so nothing has to be scraped or posted back by the session.
 - Ask the session to post to WhatsApp itself: it has no device.
 - Put the session's link on answers: the group does not want it, and a
   reply finds its session without it.
+- Replace an attached session with a new one: it would have none of the
+  connectors the owner attached it for.
 - Restart a running conversation because its Claude was redefined: the
   group would lose what the session knew in the middle of a thread.
 - Let the CLI update itself: an update can change what the launcher
@@ -163,3 +172,5 @@ carried turn shows what the Claude tagged for the chat, not only its
 result, since the same day (#95). A tag counts only at the start of a
 line and outside code, so a tag a Claude quotes or shows is not
 posted, since the same day, at the owner's request (#96).
+An owner can attach a session they started since 26 December 2026, at the
+owner's request (#23).

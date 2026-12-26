@@ -1974,6 +1974,7 @@ describe("commands", () => {
       "@claude revoke @",
       "@claude interject podstow on",
       "@claude set interjecting read-only",
+      "@claude attach podstow <session link>",
       "@claude update podstow",
       "@claude fresh podstow",
       "@claude who",

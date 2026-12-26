@@ -24,6 +24,7 @@ const session = (): SessionState => ({
   deliveries: [],
   link: null,
   tags: true,
+  attached: false,
   idle: 0,
   readAt: 0,
 });

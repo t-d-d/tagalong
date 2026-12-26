@@ -183,6 +183,8 @@ A reaction on a line, when one emoji says it all, such as 👍 for "done" or "ag
 
 export interface First {
   claude: Claude;
+  /** Whether an owner attached the session, which then has work and a repo of its own (#23). */
+  attached?: boolean;
   chatName: string;
   /** The other Claudes in the group. */
   others: string[];
@@ -205,7 +207,8 @@ export const firstPrompt = (first: First): string => {
       : ` The other Claudes here are ${first.others.map((other) => `@${other}`).join(", ")}; their answers appear in the conversation under their names.`;
   const role =
     claude.role === undefined ? "" : `\nYour role:\n${claude.role}\n`;
-  return `You are "${claude.name}", one of the Claudes in the WhatsApp chat "${first.chatName}". People ask you by writing @${claude.name}.${others} You are working in ${claude.repo}.
+  const attached = first.attached === true;
+  return `${attached ? "This session is now also" : "You are"} "${claude.name}", one of the Claudes in the WhatsApp chat "${first.chatName}"${attached ? ", attached by its owner" : ""}. People ask you by writing @${claude.name}.${others}${attached ? " Keep what you know from before out of the chat unless a request needs it." : ` You are working in ${claude.repo}.`}
 ${role}
 ${
   first.carried === ""

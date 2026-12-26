@@ -67,7 +67,10 @@ const sessionSchema = z.preprocess(
     link: linkSchema.nullable().default(null),
     // Whether the session was told that only text in <whatsapp> tags is
     // posted (#92); false for one started before, told with its next delivery.
+    // An attached session starts false: its first delivery is the brief.
     tags: z.boolean().default(false),
+    // Whether an owner attached it (#23), so tagalong never replaces it.
+    attached: z.boolean().default(false),
     // A session not running: the reads in a row that found nothing, and
     // when it is read next (relay.ts).
     idle: z.number().default(0),
@@ -135,6 +138,17 @@ export function unsee(state: State, chat: string, id: string): void {
 export const threadKey = (chat: string, claude: string): string =>
   `${chat} ${claude}`;
 export type State = z.infer<typeof stateSchema>;
+
+/** The session an owner attached to a Claude in a chat, if it uses one now. */
+export function attachedTo(
+  state: State,
+  chat: string,
+  claude: string,
+): SessionState | undefined {
+  const id = state.threads[threadKey(chat, claude)]?.session;
+  const session = id == null ? undefined : state.sessions[id];
+  return session?.attached === true ? session : undefined;
+}
 
 /** A state with nothing in it yet. */
 export const emptyState = (): State => stateSchema.parse({});
