@@ -9,6 +9,7 @@ import {
   result,
   selfAnswer,
   tagged,
+  user,
 } from "../../test/fake-claude-api.ts";
 import { createApp } from "./app.ts";
 
@@ -579,4 +580,94 @@ describe("reminding a Claude that left a request with nothing in the chat (#182)
     expect(reminders(t)).toEqual([]);
     expect(reactions(t).at(-1)).toEqual(["r1", ""]);
   });
+});
+
+describe("a request delivered while another's turn runs (#188)", () => {
+  /** podstow asked twice, its first turn over with a result that lists only the first request. */
+  async function askedTwice() {
+    const t = await asked();
+    does(t, [assistant(tagged("Lint.", ""))]);
+    await says(t, "r2", MEMBER, "@podstow and the deploy?");
+    // What the first turn does next follows the second request.
+    does(t, [
+      assistant("That is the build."),
+      { ...result(""), user_message_uuids: ["u1"] },
+    ]);
+    return t;
+  }
+
+  it("keeps its 👀 and gets no reminder when the session reads idle once before its own turn starts", async () => {
+    const t = await askedTwice();
+    sessionOf(t).status = "idle";
+    await tick(t);
+    expect(reactions(t)).toContainEqual(["r1", ""]);
+    expect(reactions(t)).not.toContainEqual(["r2", ""]);
+    expect(reminders(t)).toEqual([]);
+    // Its own turn starts, and is over once it ends.
+    sessionOf(t).status = "running";
+    does(t, [assistant("Looking at the deploy.")]);
+    await tick(t, 60_000);
+    expect(reactions(t)).not.toContainEqual(["r2", ""]);
+    does(t, [
+      assistant(tagged("It waits on CI.", labelOf(t, "r2"))),
+      { ...result(""), user_message_uuids: ["u2"] },
+    ]);
+    await tick(t);
+    expect(posts(t).at(-1)).toBe("*podstow:* It waits on CI.");
+    expect(reactions(t).at(-1)).toEqual(["r2", ""]);
+    expect(reminders(t)).toEqual([]);
+  });
+
+  it("is over when the next read finds the session still idle with nothing new", async () => {
+    const t = await askedTwice();
+    sessionOf(t).status = "idle";
+    await tick(t);
+    expect(reminders(t)).toEqual([]);
+    await tick(t, 60_000);
+    expect(reminders(t)).toHaveLength(1);
+    expect(reminders(t)[0]).toContain(`[${labelOf(t, "r2")}]`);
+  });
+
+  it("is over at the first idle read when its own turn, begun after that result, ends with none", async () => {
+    const t = await askedTwice();
+    does(t, [assistant("It waits on CI.")]);
+    sessionOf(t).status = "idle";
+    await tick(t);
+    expect(reminders(t)).toHaveLength(1);
+    expect(reminders(t)[0]).toContain(`[${labelOf(t, "r2")}]`);
+  });
+
+  it("is over at the first idle read when its turn ended with no result before a later request's turn", async () => {
+    const t = await asked();
+    // The first turn stops with no result, and the second request's turn runs.
+    does(t, [assistant("Looking at the build.")]);
+    await says(t, "r2", MEMBER, "@podstow and the deploy?");
+    does(t, [
+      assistant(tagged("It waits on CI.", labelOf(t, "r2"))),
+      { ...result(""), user_message_uuids: ["u2"] },
+    ]);
+    sessionOf(t).status = "idle";
+    await tick(t);
+    expect(reactions(t)).toContainEqual(["r2", ""]);
+    expect(reactions(t)).toContainEqual(["r1", ""]);
+  });
+
+  it.each([
+    ["only messages from elsewhere", ["x1"]],
+    ["no messages", []],
+  ])(
+    "is over at the first idle read after a result that lists %s",
+    async (_, uuids) => {
+      const t = await asked();
+      does(t, [
+        user("From the Claude app.", "x1"),
+        assistant("It fails on lint."),
+        { ...result(""), user_message_uuids: uuids },
+      ]);
+      sessionOf(t).status = "idle";
+      await tick(t);
+      expect(reminders(t)).toHaveLength(1);
+      expect(reminders(t)[0]).toContain(`[${labelOf(t, "r1")}]`);
+    },
+  );
 });
