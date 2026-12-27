@@ -70,6 +70,10 @@ export interface RelayDeps {
 const latestAsk = (deliveries: Delivery[]): Quote | undefined =>
   deliveries.flatMap(asksIn).at(-1);
 
+/** The requests what is held answers. */
+const asksHeld = (held: Held | null): Quote[] =>
+  held?.posts.flatMap(({ asks }) => asks) ?? [];
+
 /** How many answered deliveries a session keeps. */
 const KEPT = 20;
 
@@ -95,9 +99,14 @@ export async function check(
   session: SessionState,
   deps: RelayDeps,
 ): Promise<void> {
-  const { events, cursor } = await deps.api.eventsAfter(id, session.cursor);
-  session.cursor = cursor;
+  const { events, cursors, cursor } = await deps.api.eventsAfter(
+    id,
+    session.cursor,
+  );
   for (const [index, event] of events.entries()) {
+    // Moved on one at a time: a held post is saved as it is kept or sent, and
+    // a restart then must still read what comes after.
+    session.cursor = cursors[index] ?? session.cursor;
     const text = textOf(event);
     if (event.type === "user" && event.uuid !== undefined && text !== "")
       heard(session, event.uuid, text);
@@ -113,6 +122,7 @@ export async function check(
       turnOver(session);
     }
   }
+  session.cursor = cursor;
   // A read that finds new events starts the gaps again.
   if (events.length > 0) session.idle = 0;
   await look(id, session, deps);
@@ -191,6 +201,7 @@ async function finish(
   for (const delivery of left)
     Object.assign(delivery, { answered: true, remind: false });
   // A held post goes out at once now, or was replaced.
+  const replaced = session.held?.replaced === true ? session.held : null;
   const held = holding(session);
   if (held === undefined) session.held = null;
   else held.out = true;
@@ -201,10 +212,7 @@ async function finish(
   const told = left.filter(
     (delivery) =>
       !delivery.interjecting &&
-      !(
-        delivery.ask !== null &&
-        asksIn(delivery).every((ask) => answered.has(ask.id))
-      ),
+      !asksIn(delivery).every((ask) => answered.has(ask.id)),
   );
   if (told.length > 0)
     await notice(
@@ -214,7 +222,11 @@ async function finish(
       told,
       deps,
     );
-  await lookAway(session.chat, left.flatMap(asksIn), deps);
+  await lookAway(
+    session.chat,
+    [...left.flatMap(asksIn), ...asksHeld(replaced)],
+    deps,
+  );
 }
 
 /**
@@ -379,6 +391,20 @@ function hadRead(
   return !unread(session, answers).includes(delivery);
 }
 
+/** Whether a post must be held. If the chat cannot be read, it goes out rather than being lost. */
+function unheard(id: string, session: SessionState, deps: RelayDeps): boolean {
+  try {
+    return deps.mustHold(id, session);
+  } catch (error) {
+    log.warn("hold-failed", {
+      session: id,
+      claude: session.claude,
+      ...errorFields(error),
+    });
+    return false;
+  }
+}
+
 /** Hold this message, if it must wait for the Claude to hear what was said (#185). */
 function hold(
   id: string,
@@ -388,15 +414,16 @@ function hold(
   deps: RelayDeps,
 ): boolean {
   if (toWhatsApp(post.text) === "") return false;
-  const joining =
-    holding(session) !== undefined &&
-    !hadRead(session, aboutHeld(session), later);
-  if (!joining) {
+  const { held } = session;
+  if (held !== null && !hadRead(session, aboutHeld(session), later)) {
+    // What seemed to replace it was written before the Claude read of it.
+    if (held.replaced) Object.assign(held, { replaced: false, reacted: [] });
+  } else {
     // An answer to a delivery about a held post is never held itself.
     const answers = session.deliveries.some(
       (delivery) => delivery.holds && hadRead(session, delivery, later),
     );
-    if (answers || !deps.mustHold(id, session)) return false;
+    if (answers || !unheard(id, session, deps)) return false;
     session.held = {
       posts: [],
       at: deps.now(),
@@ -407,9 +434,14 @@ function hold(
     };
   }
   const line = targetOf(session, post, deps);
-  // A reply to a request answers that one, however long ago it was asked.
-  // Anything else answers what the Claude is working on.
-  const asked = session.deliveries
+  // A reply to a request answers that one, asked in this session or in one it
+  // carries on from, while that delivery is kept. Anything else answers what
+  // the Claude is working on.
+  const asked = Object.values(deps.state.state.sessions)
+    .filter(
+      ({ chat, claude }) => chat === session.chat && claude === session.claude,
+    )
+    .flatMap(({ deliveries }) => deliveries)
     .flatMap(asksIn)
     .find((ask) => ask.id === line?.id);
   const had = session.deliveries.filter((delivery) => delivery.uuid !== null);
@@ -442,6 +474,8 @@ async function settle(
   if (held === null) return;
   if (held.replaced) {
     session.held = null;
+    // Their own turns may be over already, so nothing else takes the 👀 off.
+    await lookAway(session.chat, asksHeld(held), deps);
     return;
   }
   if (!failed && aboutHeld(session)?.uuid !== null) {
@@ -463,6 +497,8 @@ async function sendHeld(
   held: Held,
   deps: RelayDeps,
 ): Promise<void> {
+  // So no delivery that says it was not sent goes in meanwhile (holding.ts).
+  held.out = true;
   // Told that it was not sent, the Claude would send it again.
   if (aboutHeld(session)?.answered === false && held.posts.length > 0)
     session.wentOut = true;

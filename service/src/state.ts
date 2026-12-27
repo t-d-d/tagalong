@@ -120,7 +120,7 @@ const sessionSchema = z.preprocess(
     catchUp: z.boolean().default(false),
     held: heldSchema.nullable().default(null),
     // Whether the session is still to be told that a held post went out as
-    // written, since it was told the post had not (holding.ts).
+    // written, since it may have been told the post had not (holding.ts).
     wentOut: z.boolean().default(false),
   }),
 );

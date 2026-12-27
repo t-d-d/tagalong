@@ -76,7 +76,8 @@ export function interjectDue(
 /**
  * Whether a session's post is held (#185): someone who may ask its Claude has
  * spoken since it last heard. Each counts toward the hourly limit, and past
- * it, none is held. A session nothing may be delivered to holds none.
+ * it, none is held. A session nothing may be delivered to holds none, nor
+ * does one whose Claude was taken out of the chat.
  */
 export function mustHold(
   id: string,
@@ -93,7 +94,7 @@ export function mustHold(
   if (
     deps.env.DRY_RUN ||
     thread?.session !== id ||
-    group === undefined ||
+    group?.claudes.includes(claude) !== true ||
     (attached && !readWriteNow(claude, deps))
   )
     return false;

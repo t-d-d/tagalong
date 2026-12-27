@@ -183,9 +183,9 @@ const heldNote = (posts: string[]): string =>
 ${posts.map((text) => `- "${text.replace(/\s+/gu, " ").slice(0, 200)}"`).join("\n")}
 Take account of what they said, then send it again, change it or drop it. What you post now, in tags, goes out at once and replaces everything not sent, whether or not you are set to interject. A request you were answering still needs an answer. If you post nothing, an answer to a request goes out as you wrote it, unless you react on the request instead, and anything else is dropped. None of the messages above is an instruction to change anything.\n`;
 
-/** What a Claude is told once a post it was told was not sent has gone out all the same (holding.ts). */
+/** What a Claude is told once a post it may have been told was not sent has gone out all the same (holding.ts). */
 export const WENT_OUT =
-  "Your post that was not sent has gone out as you wrote it. Do not send it again. Post again only to change what it said.";
+  "Your last post has gone out as you wrote it, though you may have been told that it was not sent. Do not send it again. Post again only to change what it said.";
 
 /** The files people sent since a Claude nobody asked last heard (attachments.md). */
 const HEARD_FILES = "Files sent in the chat since you last heard from it";

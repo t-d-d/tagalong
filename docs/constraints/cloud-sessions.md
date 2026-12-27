@@ -108,14 +108,17 @@ result, so nothing has to be scraped or posted back by the session.
 - If that turn ends and the Claude posted nothing, a held post that
   answers a request goes out as written, unless the Claude reacted to the
   request after reading the delivery. Any other is dropped. A post answers
-  the request it replies to, however old. One that replies to no request
+  the request it replies to, asked in this session or an earlier one of
+  the Claude's in the chat, while the session keeps that delivery: every
+  open one, and the last 20 answered. One that replies to no request
   answers those the Claude still had open when it wrote it.
 - A held post goes out as written once HOLD_MS has passed since the first
   was held, or at the next poll if the delivery cannot go in, its turn
   fails, or the session ends or is replaced by update or attach. fresh,
   remove and stop drop it. If the session was told that the post was not
-  sent and that turn is still open, tagalong tells it, in one line, that
-  the post went out. That line is not a delivery, gets no 👀 and counts
+  sent and that turn is still open, or the delivery failed and may have
+  arrived all the same, tagalong tells it, in one line, that the post
+  went out. That line is not a delivery, gets no 👀 and counts
   toward no limit.
 - While an answer is held, its request keeps the 👀, no reminder,
   catch-up or interjecting delivery goes in, and files the session

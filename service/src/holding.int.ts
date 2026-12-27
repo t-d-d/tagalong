@@ -1,6 +1,7 @@
 // A Claude's post waits while the chat has said something it has not heard
 // (#185, cloud-sessions.md).
-import { afterEach, describe, expect, it } from "vitest";
+import { writeFileSync } from "node:fs";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { type Harness, harness } from "../../test/app-harness.ts";
 import { GROUP, MEMBER, OWNER, STRANGER } from "../../test/bridge-db.ts";
 import {
@@ -270,6 +271,25 @@ describe("holding a post when the chat has moved on (#185)", () => {
     expect(posts(t)).toEqual(["*podstow:* The build is done."]);
   });
 
+  it("posts as written an answer to a request the Claude's session before update was asked", async () => {
+    const t = await asked();
+    does(t, answer("👍"));
+    await tick(t);
+    await says(t, "c1", OWNER, "@claude update podstow");
+    t.fake.launches.push(SECOND);
+    running(t, SECOND);
+    await says(t, "r2", MEMBER, "@podstow carry on");
+    does(t, answer("👍"), SECOND);
+    await tick(t);
+    await says(t, "m1", MEMBER, "any news?");
+    does(t, selfAnswer("Planned.", labelOf(t, "r1")), SECOND);
+    await tick(t);
+    expect(followUps(t).at(-1)).toContain(HELD);
+    does(t, SILENT, SECOND);
+    await tick(t);
+    expect(posts(t).at(-1)).toBe("*podstow:* Planned.");
+  });
+
   it("drops an answer when the Claude reacts to the request instead, and not for a reaction before it read the delivery", async () => {
     const t = await held();
     does(t, answer("👍", labelOf(t, "r1")));
@@ -403,6 +423,135 @@ describe("holding a post when the chat has moved on (#185)", () => {
     expect(followUps(t)[0]).toContain("actually make it Monday");
   });
 
+  it("sends no delivery about a post that is going out when the 2 minutes pass", async () => {
+    const t = await asked();
+    await says(t, "m1", MEMBER, "actually make it Monday");
+    does(t, answer("Planned for Friday."));
+    t.clock.now += 1000;
+    await t.app.pollOnce();
+    const { bridge } = t.app.parts;
+    const send = bridge.send.bind(bridge);
+    vi.spyOn(bridge, "send").mockImplementation(async (...args) => {
+      await t.app.interjectOnce();
+      await send(...args);
+    });
+    t.clock.now += 2 * MINUTE;
+    await t.app.pollOnce();
+    await tick(t);
+    expect(posts(t)).toEqual(["*podstow:* Planned for Friday."]);
+    expect(followUps(t).join("\n")).not.toContain(HELD);
+  });
+
+  it("does not lose the held post when the read that shows an earlier turn wrote the next one brings another, and more was said", async () => {
+    const t = await asked();
+    await says(t, "m1", MEMBER, "actually make it Monday");
+    does(t, [assistant(tagged("One."))]);
+    await tick(t);
+    does(t, [assistant(tagged("Two."))]);
+    await tick(t);
+    await says(t, "m2", MEMBER, "no, Wednesday");
+    does(t, [assistant(tagged("Three.")), lists("u1")]);
+    await tick(t);
+    expect(posts(t)).toEqual(["*podstow:* Two."]);
+    does(t, [assistant("Leaving it."), lists("u2")]);
+    await tick(t);
+    expect(posts(t)).toEqual([
+      "*podstow:* Two.",
+      "*podstow:* One.",
+      "*podstow:* Three.",
+    ]);
+  });
+
+  it("holds nothing for a Claude taken out of the chat while its session is read", async () => {
+    const t = await asked();
+    const { bridge } = t.app.parts;
+    const send = bridge.send.bind(bridge);
+    const spy = vi.spyOn(bridge, "send");
+    spy.mockImplementationOnce(async (...args) => {
+      await send(...args);
+      await says(t, "m1", OWNER, "actually make it Monday");
+      await says(t, "c1", OWNER, "@claude remove podstow");
+    });
+    does(t, [assistant(`${tagged("One.")}\n${tagged("Two.")}`)]);
+    await tick(t);
+    expect(t.app.parts.state.state.sessions[SESSION]?.held).toBeNull();
+  });
+
+  it("posts at once when the chat cannot be read to see what is unheard", async () => {
+    const t = await asked();
+    vi.spyOn(t.app.parts.store, "since").mockImplementationOnce(() => {
+      throw new Error("database is locked");
+    });
+    does(t, [assistant(tagged("Planned for Friday."))]);
+    await tick(t);
+    expect(posts(t)).toEqual(["*podstow:* Planned for Friday."]);
+    expect(t.lines).toContainEqual(
+      expect.objectContaining({ level: "warn", event: "hold-failed" }),
+    );
+  });
+
+  it("gives no notice of no reply when the session ends with an answer to a reminder held", async () => {
+    const t = await asked();
+    does(t, [assistant("Planned for Friday."), result("Planned for Friday.")]);
+    await tick(t);
+    expect(followUps(t)[0]).toContain(REMINDER);
+    await says(t, "m1", MEMBER, "actually make it Monday");
+    does(t, [assistant(tagged("Planned for Friday.", labelOf(t, "r1")))]);
+    await tick(t);
+    expect(posts(t)).toEqual([]);
+    sessionOf(t).status = "archived";
+    await tick(t);
+    await tick(t);
+    expect(posts(t)).toEqual(["*podstow:* Planned for Friday."]);
+    expect(eyes(t)).toEqual(["👀", ""]);
+  });
+
+  it("takes the 👀 off when the response replaces a held post and no reminder was due", async () => {
+    const t = await asked();
+    does(t, [assistant(tagged("On it."))]);
+    await tick(t);
+    await says(t, "m1", MEMBER, "actually make it Monday");
+    does(t, answer("Planned for Friday."));
+    await tick(t);
+    expect(eyes(t)).toEqual(["👀"]);
+    does(t, answer("Planned for Monday."));
+    await tick(t);
+    expect(posts(t).at(-1)).toBe("*podstow:* Planned for Monday.");
+    expect(eyes(t)).toEqual(["👀", ""]);
+    await h?.close();
+
+    // The same when the session ends before that turn does.
+    const u = await asked();
+    does(u, [assistant(tagged("On it."))]);
+    await tick(u);
+    await says(u, "m1", MEMBER, "actually make it Monday");
+    does(u, answer("Planned for Friday."));
+    await tick(u);
+    does(u, [assistant(tagged("Planned for Monday."))]);
+    await tick(u);
+    sessionOf(u).status = "archived";
+    await tick(u);
+    expect(eyes(u)).toEqual(["👀", ""]);
+  });
+
+  it("reads again after a restart what followed the turn that let a held post go", async () => {
+    const t = await held();
+    does(t, [...SILENT, ...selfAnswer("The build is done.")]);
+    const { bridge } = t.app.parts;
+    const react = bridge.react.bind(bridge);
+    let saved: unknown;
+    vi.spyOn(bridge, "react").mockImplementationOnce(async (...args) => {
+      // As it stands once the held post is out, and before the rest is read.
+      saved = t.stateFile();
+      await react(...args);
+    });
+    await tick(t);
+    writeFileSync(t.env.STATE_FILE, JSON.stringify(saved));
+    t.bridge.sent.length = 0;
+    await tick(t, 1000, restart(t));
+    expect(posts(t)).toEqual(["*podstow:* The build is done."]);
+  });
+
   it("posts it when the delivery cannot go in", async () => {
     const t = await asked();
     await says(t, "m1", MEMBER, "actually make it Monday");
@@ -413,11 +562,15 @@ describe("holding a post when the chat has moved on (#185)", () => {
     };
     await tick(t);
     await tick(t);
+    await tick(t);
     expect(posts(t)).toEqual(["*podstow:* Planned for Friday."]);
     expect(eyes(t)).toEqual(["👀", ""]);
     expect(t.lines).toContainEqual(
       expect.objectContaining({ level: "warn", event: "hold-failed" }),
     );
+    // It may have arrived all the same, so the session is told.
+    expect(followUps(t)).toHaveLength(2);
+    expect(followUps(t)[1]).toContain(WENT);
   });
 
   it("posts it when the delivery's turn fails, asked for or not", async () => {

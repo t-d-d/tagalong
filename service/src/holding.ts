@@ -50,6 +50,8 @@ export async function askAboutHeld(deps: InterjectDeps): Promise<void> {
       // Nothing went in, such as for an attached session now read-only.
       if (aboutHeld(session) === undefined) held.out = true;
     } catch (error) {
+      // A send that failed may have arrived all the same.
+      session.wentOut = held.told;
       Object.assign(held, { told: false, out: true });
       log.warn("hold-failed", {
         session: id,
