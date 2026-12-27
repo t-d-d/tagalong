@@ -4,7 +4,7 @@
 // in the session by its text, and a result by the messages it lists.
 import { createHash } from "node:crypto";
 import type { Quote } from "./bridge.ts";
-import type { Delivery, SessionState, State } from "./state.ts";
+import type { Delivery, Held, SessionState, State } from "./state.ts";
 
 /** How many line labels a chat keeps, the oldest forgotten first. */
 const LABELS = 500;
@@ -49,7 +49,9 @@ export const deliveryOf = (
   text: string,
   ask: Quote | null,
   at: number,
-  more: Partial<Pick<Delivery, "interjecting" | "remind" | "reminds">> = {},
+  more: Partial<
+    Pick<Delivery, "interjecting" | "remind" | "reminds" | "holds">
+  > = {},
 ): Delivery => ({
   uuid: null,
   key: keyOf(text),
@@ -60,6 +62,7 @@ export const deliveryOf = (
   interjecting: false,
   remind: false,
   reminds: [],
+  holds: false,
   ...more,
 });
 
@@ -86,12 +89,16 @@ export const waitedOn = (delivery: Delivery): boolean =>
 
 /**
  * The Claude posted or reacted in the chat, so no request it had by then gets
- * a reminder. Returns those that were due one, which nobody waits on now.
+ * a reminder. Returns those that were due one, which nobody waits on now. For
+ * a held post, `by` lists those it had when it wrote the post.
  */
-export function spoke(session: SessionState): Quote[] {
+export function spoke(session: SessionState, by?: string[]): Quote[] {
   // One not seen in the session yet went in after this was written.
   const had = session.deliveries.filter(
-    (delivery) => delivery.remind && delivery.uuid !== null,
+    (delivery) =>
+      delivery.remind &&
+      delivery.uuid !== null &&
+      (by === undefined || by.includes(delivery.uuid)),
   );
   const due = had.filter(owed).flatMap(asksIn);
   for (const delivery of had) delivery.remind = false;
@@ -128,9 +135,31 @@ export function answering(
   return legacy.length > 0 ? legacy : null;
 }
 
-/** A session is busy while a delivery's turn is open (relay.ts), or a reminder is due. */
+/** What a session has held, unless the Claude has posted something in its place. */
+export const holding = (session: SessionState): Held | undefined =>
+  session.held === null || session.held.replaced ? undefined : session.held;
+
+/** The delivery about what a session has held, once it has gone in. */
+export const aboutHeld = (session: SessionState): Delivery | undefined =>
+  session.held?.told === true
+    ? session.deliveries.findLast((delivery) => delivery.holds)
+    : undefined;
+
+/** A session is busy while a delivery's turn is open (relay.ts), a reminder is due or a post is held. */
 export const busy = (session: SessionState): boolean =>
-  session.deliveries.some(waitedOn);
+  session.deliveries.some(waitedOn) || holding(session) !== undefined;
+
+/**
+ * The deliveries that went in after the latest one a result answers. The turn
+ * it ends was not theirs, so nothing before it was written after reading them
+ * (#188).
+ */
+export function unread(session: SessionState, answers: Delivery[]): Delivery[] {
+  const latest = answers.at(-1);
+  return latest === undefined
+    ? []
+    : session.deliveries.slice(session.deliveries.indexOf(latest) + 1);
+}
 
 // Sticky, so an opening tag is matched only where a line starts.
 const OPEN = /<whatsapp(?:\s+reply\s*=\s*"\[?(m\d+)\]?")?\s*>/uy;

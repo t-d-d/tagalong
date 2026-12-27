@@ -13,9 +13,9 @@
 import { allowed } from "./access.ts";
 import { COMMAND } from "./commands.ts";
 import { errorFields, log } from "./log.ts";
-import { busy } from "./mailbox.ts";
-import { type RequestDeps, unaskedTurn } from "./requests.ts";
-import { threadKey } from "./state.ts";
+import { asksIn, busy } from "./mailbox.ts";
+import { type RequestDeps, readWriteNow, unaskedTurn } from "./requests.ts";
+import { type SessionState, threadKey } from "./state.ts";
 import { type MessageRow, hearing, timeOf, upTo } from "./store.ts";
 
 export interface CatchUpInput {
@@ -35,7 +35,7 @@ export interface DueInput extends CatchUpInput {
 
 const HOUR = 3_600_000;
 
-/** When interjecting deliveries and catch-ups went to a Claude in its chat in the last hour, the older times dropped. */
+/** When interjecting deliveries, catch-ups and held posts came for a Claude in its chat in the last hour, the older times dropped. */
 function lastHour(
   interjected: Map<string, number[]>,
   key: string,
@@ -73,8 +73,49 @@ export function interjectDue(
   return input.hour.length >= input.perHour ? "capped" : "due";
 }
 
+/**
+ * Whether a session's post is held (#185): someone who may ask its Claude has
+ * spoken since it last heard. Each counts toward the hourly limit, and past
+ * it, none is held. A session nothing may be delivered to holds none.
+ */
+export function mustHold(
+  id: string,
+  { chat, claude, attached, deliveries }: SessionState,
+  deps: Pick<
+    InterjectDeps,
+    "env" | "groups" | "state" | "store" | "people" | "now" | "interjected"
+  >,
+): boolean {
+  const { config } = deps.groups;
+  const key = threadKey(chat, claude);
+  const thread = deps.state.state.threads[key];
+  const group = config.groups.get(chat);
+  if (
+    deps.env.DRY_RUN ||
+    thread?.session !== id ||
+    group === undefined ||
+    (attached && !readWriteNow(claude, deps))
+  )
+    return false;
+  const now = deps.now();
+  const hour = lastHour(deps.interjected, key, now);
+  // It has heard its own requests, though one that went in as an owner
+  // attached the session again did not move on what it has heard.
+  const asks = new Set(deliveries.flatMap(asksIn).map((ask) => ask.id));
+  const due = catchUpDue({
+    rows: deps.store
+      .since(chat, thread, 200)
+      .rows.filter((row) => !asks.has(row.id)),
+    hour,
+    perHour: deps.env.INTERJECT_PER_HOUR,
+    mayAsk: (sender) => allowed(config, group, claude, deps.people, sender),
+  });
+  if (due === "due") hour.push(now);
+  return due === "due";
+}
+
 export interface InterjectDeps extends RequestDeps {
-  /** Interjecting deliveries and catch-ups in the last hour, by threadKey. */
+  /** Interjecting deliveries, catch-ups and held posts in the last hour, by threadKey. */
   interjected: Map<string, number[]>;
   /** The threads at their hourly limit, logged once each time. */
   capped: Set<string>;

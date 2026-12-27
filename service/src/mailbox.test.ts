@@ -33,6 +33,8 @@ const session = (): SessionState => ({
   readAt: 0,
   posted: false,
   catchUp: false,
+  held: null,
+  wentOut: false,
 });
 
 describe("labels", () => {
@@ -106,6 +108,16 @@ describe("a request still owed a word (#182)", () => {
     expect(spoke(s)).toEqual([ask]);
     expect(owed(delivery)).toBe(false);
     expect(busy(s)).toBe(false);
+  });
+
+  it("is still owed one after a held post written before the Claude had it (#185)", () => {
+    const { s, delivery } = asked();
+    heard(s, "u1", "one");
+    close(delivery);
+    expect(spoke(s, [])).toEqual([]);
+    expect(owed(delivery)).toBe(true);
+    expect(spoke(s, ["u1"])).toEqual([ask]);
+    expect(owed(delivery)).toBe(false);
   });
 
   it("is owed none when the Claude posted after it, and still when it posted before", () => {

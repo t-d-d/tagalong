@@ -10,7 +10,8 @@ import { commandIn, mayRun, runCommand } from "./commands.ts";
 import { type Env, cliEnv } from "./env.ts";
 import { GroupsStore, claudesOf, parseOwners } from "./groups.ts";
 import { ReadError, errorFields, log } from "./log.ts";
-import { catchUp, interject } from "./interjecting.ts";
+import { askAboutHeld, dropHeld } from "./holding.ts";
+import { catchUp, interject, mustHold } from "./interjecting.ts";
 import { Login } from "./login.ts";
 import { People, userPart } from "./people.ts";
 import { poll } from "./relay.ts";
@@ -77,7 +78,7 @@ export function createApp(env: Env, { aws, run, now, platform }: AppDeps) {
   const asking = new Set<string>();
   // Requests to each Claude not yet in its session, which a catch-up waits for (interjecting.ts).
   const requested = new Map<string, number>();
-  // Interjecting deliveries and catch-ups in the last hour, and the threads at the limit (interjecting.ts).
+  // Interjecting deliveries, catch-ups and held posts in the last hour, and the threads at the limit (interjecting.ts).
   const interjected = new Map<string, number[]>();
   const capped = new Set<string>();
   const requestDeps = {
@@ -152,6 +153,8 @@ export function createApp(env: Env, { aws, run, now, platform }: AppDeps) {
             tellInterjecting(chat, claude, on, requestDeps),
           );
         },
+        drop: (chat: string, claudes: string[]) =>
+          dropHeld(chat, claudes, requestDeps),
       };
       if (mayRun(incoming, deps)) {
         pending = commands
@@ -373,6 +376,9 @@ export function createApp(env: Env, { aws, run, now, platform }: AppDeps) {
       sending,
       reading,
       asking,
+      holdMs: env.HOLD_MS,
+      mustHold: (id, session) =>
+        mustHold(id, session, { ...requestDeps, interjected }),
       ...(env.ATTACHMENTS_BUCKET === undefined || aws === undefined
         ? {}
         : {
@@ -390,7 +396,9 @@ export function createApp(env: Env, { aws, run, now, platform }: AppDeps) {
     (interjecting ??= requests
       .run(async () => {
         const deps = { ...requestDeps, interjected, capped, requested };
-        // First: a session due a reminder is busy, so nothing else goes in.
+        // First: a held post waits for its delivery, and a reminder for both.
+        await askAboutHeld(deps);
+        // Then a session due a reminder is busy, so nothing else goes in.
         await remind({ ...deps, reading });
         await catchUp(deps);
         await interject(deps);

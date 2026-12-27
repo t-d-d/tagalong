@@ -66,8 +66,8 @@ result, so nothing has to be scraped or posted back by the session.
   next delivery. Every delivery to a running session, with a request or
   without, repeats the rule in one line, since a session long at work
   can lose it.
-- Each pair is one WhatsApp message, posted when tagalong reads it, in
-  the order written, with its line breaks kept. One message from the
+- Each pair is one WhatsApp message, posted when tagalong reads it unless
+  it is held, in the order written, with its line breaks kept. One message from the
   Claude can hold several pairs. A pair opens and closes within one
   message. An unclosed tag posts nothing, and is logged with no text.
   Empty tags post nothing.
@@ -90,6 +90,37 @@ result, so nothing has to be scraped or posted back by the session.
   toWhatsApp, so a line the session ended with its own link is dropped,
   and it is remembered for replies. The session's uploads are sent
   after it.
+- A message is held, not posted, when someone who may ask the Claude has
+  spoken since it last heard, up to the moment tagalong reads the message
+  (who-can-use-it.md). A reaction never is, nor is a post from a session
+  that update, fresh or attach replaced. tagalong then sends one delivery
+  with everything said since the Claude last heard and the files a
+  catch-up would carry, even while another delivery is open. It says the
+  post was not sent, and asks the Claude to send it again, change it or
+  drop it. It is delivered as an interjecting one is: no request, no 👀
+  and no notices.
+- What the Claude posts after it has read that delivery, until that turn
+  ends, goes out at once and replaces what is held. What it posts before
+  then joins what is held. It has read a delivery once the delivery's user
+  event is in the session, unless a result shows that the turn was an
+  earlier delivery's. When that result is read only later, what was held
+  is held again.
+- If that turn ends and the Claude posted nothing, a held post that
+  answers a request goes out as written, unless the Claude reacted to the
+  request after reading the delivery. Any other is dropped. A post answers
+  the request it replies to, however old. One that replies to no request
+  answers those the Claude still had open when it wrote it.
+- A held post goes out as written once HOLD_MS has passed since the first
+  was held, or at the next poll if the delivery cannot go in, its turn
+  fails, or the session ends or is replaced by update or attach. fresh,
+  remove and stop drop it. If the session was told that the post was not
+  sent and that turn is still open, tagalong tells it, in one line, that
+  the post went out. That line is not a delivery, gets no 👀 and counts
+  toward no limit.
+- While an answer is held, its request keeps the 👀, no reminder,
+  catch-up or interjecting delivery goes in, and files the session
+  uploaded wait for whichever post goes out next. What is held is kept in
+  state.json, so a restart neither loses it nor sends it twice.
 - A result event ends a turn. The deliveries its user_message_uuids
   lists are answered. Its text repeats the Claude's last message, so a
   result posts nothing. A turn that ends with no result posts nothing
@@ -153,7 +184,8 @@ result, so nothing has to be scraped or posted back by the session.
   once it is added again.
 - tagalong reacts 👀 to a request as it delivers it, and takes the 👀
   off once no delivery that carries the request still has its turn
-  open and no reminder of it is due or has its turn open, whether or not
+  open, no reminder of it is due or has its turn open, and no answer to it
+  is held, whether or not
   the Claude posted anything. A Claude's own reaction on the request
   replaces the 👀 and is left alone. A turn that took a request, or a
   reminder of one, and fails gets tagalong's notice.
@@ -219,4 +251,7 @@ running session repeats the tag rule, and a request left with nothing in
 the chat is reminded about once and keeps its 👀 until then, since the
 same day, at the owner's request (#182). A result that lists only earlier
 deliveries no longer lets the next idle read end a delivery's turn, since
-the same day (#188).
+the same day (#188). A post is held while the chat has said something the
+Claude has not heard, since 27 December 2026, at the owner's request
+(#185). That partly reverses #80 and #181, by which every post went out
+at once.

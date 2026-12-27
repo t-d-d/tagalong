@@ -99,6 +99,8 @@ export interface CommandDeps {
   now: () => number;
   /** Queue the line telling a Claude's running session in a chat that interjecting turned on or off for it (#94). */
   tell: (chat: string, claude: string, on: boolean) => void;
+  /** Drop what these Claudes have held in a chat (holding.ts). */
+  drop: (chat: string, claudes: string[]) => Promise<void>;
 }
 
 /** Whether a command may run: an owner's number, and typed in the last ten minutes. */
@@ -489,6 +491,8 @@ async function attach(
     readAt: 0,
     posted: open?.posted ?? false,
     catchUp: false,
+    held: open?.held ?? null,
+    wentOut: open?.wentOut ?? false,
   };
   // Changed in place: a read or a delivery under way holds the same object.
   state.sessions[id] =
@@ -734,6 +738,7 @@ async function runOne(
               };
         });
         stopInterjecting(deps, chat, names);
+        await deps.drop(chat, names);
         const updated = config.groups.get(chat);
         await reply(
           updated === undefined
@@ -780,6 +785,8 @@ async function runOne(
           thread.session = null;
         }
         deps.state.save();
+        // What update leaves held goes out at the next poll (relay.ts).
+        if (command.verb === "fresh") await deps.drop(chat, names);
         const who = names.map((name) => `@${name}`).join(" and ");
         await reply(
           command.verb === "fresh"
@@ -873,6 +880,7 @@ async function runOne(
         }
         deps.groups.update((file) => withoutGroup(file, chat));
         stopInterjecting(deps, chat, group?.claudes ?? []);
+        await deps.drop(chat, group?.claudes ?? []);
         await reply(
           "Stopped, and forgot who could ask here. I'll ignore this group until a Claude is added again.",
         );

@@ -85,19 +85,35 @@ async function asked(options: Parameters<typeof harness>[0] = {}) {
   return t;
 }
 
-describe("catching up just after a post (#181)", () => {
-  it("gives a Claude not set to interject what was said while it worked, once, after its answer is posted", async () => {
-    const t = await asked();
-    await says(t, "m1", MEMBER, "actually make it Monday");
-    await says(t, "s1", STRANGER, "Tuesday suits me");
-    await tick(t);
-    expect(followUps(t)).toEqual([]);
+/**
+ * podstow posts an answer, `meanwhile` happens once it is in the chat, and its
+ * turn ends. What is said before a post is read holds it instead (#185).
+ */
+async function postsThen(
+  t: Harness,
+  meanwhile: () => unknown,
+  text = "Planned for Friday.",
+) {
+  does(t, [assistant(tagged(text))]);
+  t.clock.now += 1000;
+  await t.app.pollOnce();
+  await meanwhile();
+  does(t, [result("")]);
+}
 
-    does(t, answer("Planned for Friday."));
+describe("catching up just after a post (#181)", () => {
+  it("gives a Claude not set to interject what was said after its answer was posted, once, when its turn ends", async () => {
+    const t = await asked();
+    await postsThen(t, async () => {
+      // Posted before anything else goes in.
+      expect(posts(t)).toEqual(["*podstow:* Planned for Friday."]);
+      await says(t, "m1", MEMBER, "actually make it Monday");
+      await says(t, "s1", STRANGER, "Tuesday suits me");
+      await tick(t);
+      expect(followUps(t)).toEqual([]);
+    });
     t.clock.now += 1000;
     await t.app.pollOnce();
-    // Posted before anything else goes in.
-    expect(posts(t)).toEqual(["*podstow:* Planned for Friday."]);
     expect(followUps(t)).toEqual([]);
 
     await t.app.interjectOnce();
@@ -139,16 +155,14 @@ describe("catching up just after a post (#181)", () => {
     does(t, answer("On it."));
     await tick(t);
     expect(followUps(t)).toEqual([]);
-    await says(t, "m1", OWNER, "we dropped the launch");
-    await tick(t);
-    expect(followUps(t)).toEqual([]);
-
     does(t, [
       assistant(tagged("The build is done.", "")),
       assistant(tagged("Launch page is up.", "")),
     ]);
     await tick(t);
     expect(posts(t)).toHaveLength(3);
+    await says(t, "m1", OWNER, "we dropped the launch");
+    await tick(t);
     // Its turn is not over yet.
     expect(followUps(t)).toEqual([]);
     does(t, [selfStarted("")]);
@@ -165,11 +179,13 @@ describe("catching up just after a post (#181)", () => {
     const t = await asked();
     does(t, answer("On it."));
     await tick(t);
-    await says(t, "m1", MEMBER, "we dropped the launch");
     does(t, [assistant(tagged("The build is done.", ""))]);
+    await tick(t);
+    await says(t, "m1", MEMBER, "we dropped the launch");
     sessionOf(t).status = "idle";
     await tick(t);
     expect(followUps(t)).toHaveLength(1);
+    expect(followUps(t)[0]).toContain(NOTE);
   });
 
   it("follows no turn that posted nothing or only reacted, then or later", async () => {
@@ -227,12 +243,10 @@ describe("catching up just after a post (#181)", () => {
   it("goes once the open delivery's turn is over, with what was said after that delivery", async () => {
     const t = await asked();
     await says(t, "r2", MEMBER, "@podstow and book a room");
-    await says(t, "m1", MEMBER, "actually make it Monday");
-    does(t, [
-      assistant(tagged("Planned for Friday.")),
-      { ...result(""), user_message_uuids: ["u1"] },
-    ]);
+    does(t, [assistant(tagged("Planned for Friday."))]);
     await tick(t);
+    await says(t, "m1", MEMBER, "actually make it Monday");
+    does(t, [{ ...result(""), user_message_uuids: ["u1"] }]);
     await tick(t);
     expect(followUps(t)).toHaveLength(1);
     does(t, [{ ...result(""), user_message_uuids: ["u2"] }]);
@@ -244,8 +258,7 @@ describe("catching up just after a post (#181)", () => {
 
   it("does not go in ahead of a request that is waiting its turn", async () => {
     const t = await asked();
-    does(t, answer("Planned for Friday."));
-    await says(t, "m1", MEMBER, "actually make it Monday");
+    await postsThen(t, () => says(t, "m1", MEMBER, "actually make it Monday"));
     t.clock.now += 1000;
     await t.app.pollOnce();
     // The look is queued just before the request, so it runs first.
@@ -289,8 +302,9 @@ describe("catching up just after a post (#181)", () => {
       filename: "audio_1.ogg",
       bytes: Buffer.from("ogg bytes"),
     });
-    stores(t, "v1", MEMBER, "", "audio");
-    does(t, answer("Planned for Friday."));
+    await postsThen(t, () => {
+      stores(t, "v1", MEMBER, "", "audio");
+    });
     t.clock.now += 1000;
     await t.app.pollOnce();
     const looking = t.app.interjectOnce();
@@ -298,6 +312,7 @@ describe("catching up just after a post (#181)", () => {
     await new Promise((resolve) => setImmediate(resolve));
     stores(t, "m2", MEMBER, "said during the fetch");
     await looking;
+    expect(followUps(t)[0]).toContain(NOTE);
     expect(followUps(t)[0]).toContain("audio_1.ogg");
     expect(followUps(t)[0]).not.toContain("said during the fetch");
     await says(t, "r2", MEMBER, "@podstow go on");
@@ -308,8 +323,7 @@ describe("catching up just after a post (#181)", () => {
     const t = await asked({
       env: { INTERJECT_PER_HOUR: "1", MAX_PER_HOUR: "2" },
     });
-    await says(t, "m1", MEMBER, "actually make it Monday");
-    does(t, answer("Planned for Friday."));
+    await postsThen(t, () => says(t, "m1", MEMBER, "actually make it Monday"));
     await tick(t);
     expect(followUps(t)).toHaveLength(1);
     does(t, answer("Moved to Monday.", ""));
@@ -328,8 +342,7 @@ describe("catching up just after a post (#181)", () => {
 
   it("does not come back an hour after the limit held it", async () => {
     const t = await asked({ env: { INTERJECT_PER_HOUR: "1" } });
-    await says(t, "m1", MEMBER, "actually make it Monday");
-    does(t, answer("Planned for Friday."));
+    await postsThen(t, () => says(t, "m1", MEMBER, "actually make it Monday"));
     await tick(t);
     does(t, answer("Moved to Monday.", ""));
     await says(t, "m2", MEMBER, "no, Wednesday");
@@ -351,8 +364,7 @@ describe("catching up just after a post (#181)", () => {
       },
       env: { INTERJECT_PER_HOUR: "1" },
     });
-    await says(t, "m1", MEMBER, "actually make it Monday");
-    does(t, answer("Planned for Friday."));
+    await postsThen(t, () => says(t, "m1", MEMBER, "actually make it Monday"));
     await tick(t);
     expect(followUps(t)[0]).toContain(NOTE);
     does(t, PASSES);
@@ -364,8 +376,7 @@ describe("catching up just after a post (#181)", () => {
 
   it("tells nobody when its turn waits for an approval, fails, or its session ends", async () => {
     const t = await asked();
-    await says(t, "m1", MEMBER, "actually make it Monday");
-    does(t, answer("Planned for Friday."));
+    await postsThen(t, () => says(t, "m1", MEMBER, "actually make it Monday"));
     await tick(t);
     expect(followUps(t)).toHaveLength(1);
     sessionOf(t).status = "requires_action";
@@ -379,8 +390,7 @@ describe("catching up just after a post (#181)", () => {
 
   it("goes to a new session that carries on when its own was archived after the post", async () => {
     const t = await asked();
-    await says(t, "m1", MEMBER, "actually make it Monday");
-    does(t, answer("Planned for Friday."));
+    await postsThen(t, () => says(t, "m1", MEMBER, "actually make it Monday"));
     sessionOf(t).status = "archived";
     t.fake.followUps.set(SESSION, "archived");
     t.fake.launches.push(SECOND);
@@ -417,8 +427,9 @@ describe("catching up just after a post (#181)", () => {
       filename: "audio_1.ogg",
       bytes: Buffer.from("ogg bytes"),
     });
-    stores(t, "v1", MEMBER, "", "audio");
-    does(t, answer("Planned for Friday."));
+    await postsThen(t, () => {
+      stores(t, "v1", MEMBER, "", "audio");
+    });
     t.clock.now += 1000;
     await t.app.pollOnce();
     t.fake.launches.push(SECOND);
@@ -439,10 +450,14 @@ describe("catching up just after a post (#181)", () => {
         status: "running",
         environmentId: "env_fake1",
         events: [],
-        replies: [answer("Friday.")],
+        replies: [[assistant(tagged("Friday."))]],
       });
     await says(t, "r1", MEMBER, "@podstow @brainstorm pick a day");
+    t.clock.now += 1000;
+    await t.app.pollOnce();
+    expect(posts(t)).toHaveLength(2);
     await says(t, "m1", MEMBER, "actually make it Monday");
+    for (const id of [SESSION, SECOND]) does(t, [result("")], id);
     const { onDeliver } = t.fake;
     t.fake.onDeliver = (id, text) => {
       onDeliver(id, text);
@@ -466,9 +481,10 @@ describe("catching up just after a post (#181)", () => {
       filename: "audio_1.ogg",
       bytes: Buffer.from("ogg bytes"),
     });
-    stores(t, "v1", MEMBER, "", "audio");
-    await says(t, "c1", OWNER, "@claude interject podstow on");
-    does(t, answer("Planned for Friday."));
+    await postsThen(t, async () => {
+      stores(t, "v1", MEMBER, "", "audio");
+      await says(t, "c1", OWNER, "@claude interject podstow on");
+    });
     await tick(t);
     expect(followUps(t).at(-1)).toContain(NOTE);
     expect(followUps(t).at(-1)).toContain("audio_1.ogg");
@@ -524,8 +540,7 @@ describe("catching up just after a post (#181)", () => {
 
   it("neither loses nor repeats it over a restart between the post and the catch-up", async () => {
     const t = await asked();
-    await says(t, "m1", MEMBER, "actually make it Monday");
-    does(t, answer("Planned for Friday."));
+    await postsThen(t, () => says(t, "m1", MEMBER, "actually make it Monday"));
     t.clock.now += 1000;
     await t.app.pollOnce();
 

@@ -9,7 +9,14 @@
 import { textOf } from "./claude-api.ts";
 import type { InterjectDeps } from "./interjecting.ts";
 import { HttpError, errorFields, log } from "./log.ts";
-import { asksIn, deliveryOf, forChat, labelFor, owed } from "./mailbox.ts";
+import {
+  asksIn,
+  deliveryOf,
+  forChat,
+  holding,
+  labelFor,
+  owed,
+} from "./mailbox.ts";
 import { reminder } from "./prompts.ts";
 import { gone, lookAway } from "./relay.ts";
 import { readWriteNow } from "./requests.ts";
@@ -38,7 +45,8 @@ async function drop(session: SessionState, deps: RemindDeps): Promise<void> {
 
 /**
  * Whether a reminder may go into this session now: one is due, no delivery to
- * it is open or waiting to go in, and its Claude is still in the chat.
+ * it is open or waiting to go in, no post of its is held, and its Claude is
+ * still in the chat.
  */
 const ready = (session: SessionState, deps: RemindDeps): boolean => {
   const { chat, claude } = session;
@@ -46,6 +54,7 @@ const ready = (session: SessionState, deps: RemindDeps): boolean => {
     session.waiting &&
     session.deliveries.some(owed) &&
     session.deliveries.every((delivery) => delivery.answered) &&
+    holding(session) === undefined &&
     (deps.requested.get(threadKey(chat, claude)) ?? 0) === 0 &&
     inChat(session, deps)
   );
