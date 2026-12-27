@@ -49,8 +49,10 @@ export const envSchema = z.object({
   MAX_PER_HOUR: number(12),
   // An interjecting Claude's delivery waits until the chat has been quiet this long.
   INTERJECT_QUIET_MS: number(120_000),
-  // At most this many interjecting deliveries and catch-ups an hour, to each Claude in each chat.
+  // At most this many interjecting deliveries, catch-ups and held posts an hour, to each Claude in each chat.
   INTERJECT_PER_HOUR: number(4),
+  // A held post goes out as written once it has waited this long (relay.ts).
+  HOLD_MS: number(120_000),
   DRY_RUN: z
     .enum(["", "0", "1"])
     .default("")

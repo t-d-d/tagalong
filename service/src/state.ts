@@ -34,6 +34,36 @@ const deliverySchema = z.object({
   // For a reminder, the requests it is about: they keep their 👀 until its
   // turn ends.
   reminds: z.array(quoteSchema).default([]),
+  // Whether it is about a held post, and asks to send it again, change it or
+  // drop it.
+  holds: z.boolean().default(false),
+});
+
+// What a Claude posted while the chat had said something it had not heard,
+// kept back until it has heard it (#185, relay.ts).
+const heldSchema = z.object({
+  // In the order written.
+  posts: z.array(
+    z.object({
+      reply: z.string().optional(),
+      text: z.string(),
+      // The requests it answers; none for a post nobody asked for.
+      asks: z.array(quoteSchema),
+      // The uuids of the requests the Claude had by then that were due a
+      // reminder unless it posted.
+      had: z.array(z.string()),
+    }),
+  ),
+  // When the first was held.
+  at: z.number(),
+  // Whether the delivery about it has gone in, or is going in.
+  told: z.boolean().default(false),
+  // Whether the Claude posted something else once it had read that delivery.
+  replaced: z.boolean().default(false),
+  // The messages it reacted to once it had read that delivery.
+  reacted: z.array(z.string()).default([]),
+  // Whether it goes out at the next poll, whatever the time.
+  out: z.boolean().default(false),
 });
 
 // The session's upload link (outgoing.ts): its id, when the session was last
@@ -88,6 +118,10 @@ const sessionSchema = z.preprocess(
     // catch-up may be due (catchUp in interjecting.ts).
     posted: z.boolean().default(false),
     catchUp: z.boolean().default(false),
+    held: heldSchema.nullable().default(null),
+    // Whether the session is still to be told that a held post went out as
+    // written, since it may have been told the post had not (holding.ts).
+    wentOut: z.boolean().default(false),
   }),
 );
 
@@ -138,6 +172,7 @@ const stateSchema = z.object({
 
 export type SessionState = z.infer<typeof sessionSchema>;
 export type Delivery = z.infer<typeof deliverySchema>;
+export type Held = z.infer<typeof heldSchema>;
 export type Link = z.infer<typeof linkSchema>;
 export type Thread = State["threads"][string];
 

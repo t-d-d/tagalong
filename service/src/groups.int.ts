@@ -96,6 +96,7 @@ describe("state.json on disk", () => {
           interjecting: false,
           remind: false,
           reminds: [],
+          holds: false,
         },
       ],
       link: { id: "Zk3q9xT0aB4mN7pR2sV5wY8c", given: 1, sent: ["k1"] },
@@ -105,6 +106,8 @@ describe("state.json on disk", () => {
       readAt: 4,
       posted: true,
       catchUp: true,
+      held: null,
+      wentOut: false,
     };
     state.state.sentMedia.push(
       ...Array.from({ length: 600 }, (_, index) => `m${String(index)}`),
@@ -149,6 +152,7 @@ describe("state.json on disk", () => {
         interjecting: false,
         remind: false,
         reminds: [],
+        holds: false,
       },
     ]);
     // Nor was it told that only tagged text is posted (#92).
@@ -193,6 +197,7 @@ describe("state.json on disk", () => {
         interjecting: false,
         remind: false,
         reminds: [],
+        holds: false,
       },
     ]);
     // It gets a link with its next delivery.

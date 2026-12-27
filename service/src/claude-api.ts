@@ -181,8 +181,14 @@ export class ClaudeApi {
     id: string,
     cursor: string | null,
     pages = 20,
-  ): Promise<{ events: Payload[]; cursor: string | null }> {
+  ): Promise<{
+    events: Payload[];
+    /** Where each event is, to read on from after it. */
+    cursors: (string | null)[];
+    cursor: string | null;
+  }> {
     const events: Payload[] = [];
+    const cursors: (string | null)[] = [];
     let next = cursor;
     for (let page = 0; page < pages; page++) {
       const query = new URLSearchParams({
@@ -198,11 +204,13 @@ export class ClaudeApi {
       for (const event of result.data) {
         if (event.sequence_num !== undefined) next = String(event.sequence_num);
         const payload = payloadSchema.safeParse(event.payload);
-        if (payload.success) events.push(payload.data);
+        if (!payload.success) continue;
+        events.push(payload.data);
+        cursors.push(next);
       }
       if (result.next_cursor == null || result.data.length === 0) break;
     }
-    return { events, cursor: next };
+    return { events, cursors, cursor: next };
   }
 
   /** The sequence number of a session's latest event, to read on from; null with none. */

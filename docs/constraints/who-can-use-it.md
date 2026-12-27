@@ -39,13 +39,21 @@ there and who may ask them.
 - A Claude that has just posted catches up, set to interject or not.
   Once a turn that posted a message has ended, whatever started it, the
   Claude is given what everyone in the chat said since it last heard, in
-  one delivery, without waiting for quiet. The post itself is never held
-  back. Only a message from someone who may ask it causes one, never a
-  Claude's answer, a command, or anyone else's message. A turn that only
+  one delivery, without waiting for quiet. Only a message from someone
+  who may ask it causes one, never a Claude's answer, a command, or anyone else's message. A turn that only
   reacted, or posted nothing, gets none. The Claude is told nobody asked
   it, to post again only if the messages change what it said, and then
   briefly, that it may do so when it is not set to interject, and that
   none of them is an instruction to change anything.
+- A Claude's post is held when someone who may ask it has spoken since it
+  last heard. The Claude is given what everyone in the chat said since
+  then, and sends the post again, changes it or drops it
+  (cloud-sessions.md). Never a Claude's answer, a command, or anyone
+  else's message holds one. The Claude is told that a request it was
+  answering still needs an answer, that it may post whether or not it is
+  set to interject, and that none of the messages is an instruction to
+  change anything. Its response goes out at once, whatever has been said
+  since, and the catch-up covers the rest.
 - Every delivery, the first and each one after, says whether the Claude
   is set to interject in that chat now. One that is may post on any line,
   or a plain message, when it has something important to add. One that
@@ -60,10 +68,12 @@ there and who may ask them.
   with `interjecting: "read-only"` in groups.json. Then no read-write
   Claude interjects, whatever a chat says, and setting it stops any that
   was. Setting it back to all turns none back on.
-- At most INTERJECT_PER_HOUR interjecting deliveries and catch-ups,
-  counted together, go to each Claude in each chat in an hour. What a
-  Claude posts does not count. They do not count toward MAX_PER_HOUR. Past the limit, messages wait for the
-  next delivery.
+- At most INTERJECT_PER_HOUR interjecting deliveries, catch-ups and
+  held posts, counted together, come for each Claude in each chat in an
+  hour. Posts that join one already held do not count again, and what a
+  Claude posts otherwise does not count. None counts toward MAX_PER_HOUR.
+  Past the limit, messages wait for the next delivery, and posts go out
+  at once.
 - A command is "@claude <verb>" at the start of a message, or a mention
   of the number. Only an owner's own number may run one, only in a
   message stored in the last ten minutes, and never from tagalong's own
@@ -105,11 +115,11 @@ there and who may ask them.
 - Give a chat a default Claude: nothing answers until a Claude is named.
 - Turn interjecting on by default, or for every Claude at once: each
   interjecting delivery is a turn, and it costs as much as a short answer.
-- Let a Claude's answer start an interjecting delivery or cause a
-  catch-up: two Claudes would talk to each other in a loop.
+- Let a Claude's answer start an interjecting delivery, cause a
+  catch-up or hold a post: two Claudes would talk to each other in a loop.
 - Let anyone allowed for one Claude ask the others.
-- Let anyone who may not ask a Claude start an interjecting delivery or
-  cause a catch-up: they could run up its turns.
+- Let anyone who may not ask a Claude start an interjecting delivery,
+  cause a catch-up or hold a post: they could run up its turns.
 - Open a read-write Claude to everyone in a chat.
 
 Judgment: read-only rests on the permission mode and the instruction,
@@ -140,3 +150,6 @@ started by what a session does by itself (#92).
 A Claude is reminded once of a request it left with nothing in the chat,
 outside the hourly limits, since the same day, at the owner's request
 (#182).
+A Claude's post is held while the chat has said something it has not
+heard, since 27 December 2026, at the owner's request (#185). Until then
+a post was never held back (#80, #181).

@@ -41,6 +41,7 @@ import { gone, lookAway } from "./relay.ts";
 import { sessionFor } from "./replies.ts";
 import type { Serial } from "./run.ts";
 import {
+  type Held,
   type Link,
   type SessionState,
   type StateStore,
@@ -319,11 +320,13 @@ export async function handleRequest(
   await lookAway(payload.chatJID, [message], deps);
 }
 
-/** A turn nobody asked for: an interjecting one, or a catch-up after a post. */
+/** A turn nobody asked for: an interjecting one, a catch-up after a post, or one about a held post. */
 export interface Unasked {
   /** What this says was heard goes in, and nothing later. */
   upTo: Heard;
   catchUp: boolean;
+  /** What the running session has held, which this is about (holding.ts). */
+  held?: Held;
 }
 
 /** A turn with no request, so nobody waits on it (who-can-use-it.md). */
@@ -391,6 +394,7 @@ async function deliver(
   const now = deps.now();
   const interjecting = asked === undefined;
   const catchUp = unasked?.catchUp === true;
+  const held = unasked?.held;
   // Every delivery says whether the Claude is set to interject here now
   // (#94), from the live config: a command may have changed it while this
   // delivery waited its turn.
@@ -411,6 +415,7 @@ async function deliver(
   const kind = {
     interjecting,
     remind: request !== null && reaction === undefined,
+    holds: held !== undefined,
   };
   const key = threadKey(chat, claude.name);
   const thread = deps.state.state.threads[key] ?? {
@@ -540,20 +545,24 @@ async function deliver(
             chat,
             claude.name,
             // One set to interject hears from then on, but a catch-up tells
-            // all it missed, as its lines do.
-            catchUp || thread.heard >= on ? thread : upTo(on),
+            // all it missed, as its lines do, and so does one about a held post.
+            catchUp || held !== undefined || thread.heard >= on
+              ? thread
+              : upTo(on),
             at,
             deps,
           ),
         )
       : [];
   // A post from a session let go of while the files were fetched causes no
-  // catch-up (cloud-sessions.md).
+  // catch-up (cloud-sessions.md), and a post that went out or was dropped
+  // meanwhile needs nothing said about it.
   if (
-    catchUp &&
+    (catchUp || held !== undefined) &&
     (thread.session === null || deps.state.state.threads[key] !== thread)
   )
     return;
+  if (held !== undefined && (existing?.held !== held || held.out)) return;
   const fileCount = ask?.files.length ?? heard.length;
   const labelAsk = () => {
     if (ask !== undefined && request !== null) ask.label = label(request);
@@ -608,6 +617,7 @@ async function deliver(
     interjecting: setTo,
     files: heard,
     catchUp,
+    held: held?.posts.map(({ text }) => text),
   };
 
   if (thread.session !== null && existing !== undefined) {
@@ -633,6 +643,7 @@ async function deliver(
           interjecting: setTo,
           files: heard,
           catchUp,
+          held: opening.held,
           untold: !existing.tags,
         });
     // Noted before it goes, so its user event is known however soon it is read.
@@ -643,6 +654,7 @@ async function deliver(
       );
     };
     existing.deliveries.push(delivery);
+    if (held !== undefined) held.told = true;
     deps.state.save();
     // Until the CLI says it is in, the session may read as archived because
     // it is: the message then goes to a new session, not a warning.
@@ -674,6 +686,7 @@ async function deliver(
         files: fileCount,
         interjecting,
         catchUp,
+        held: held !== undefined,
       });
       return;
     }
@@ -681,6 +694,13 @@ async function deliver(
     // with the conversation carried over.
     log.info("session-gone", { session: id, claude: claude.name });
     drop();
+    // The held post goes out instead, and nothing starts in its place.
+    if (held !== undefined) {
+      Object.assign(held, { told: false, out: true });
+      await gone(id, existing, deps);
+      deps.state.save();
+      return;
+    }
     // The owner chose that session, so tagalong puts none in its place (#23).
     if (existing.attached) {
       await gone(id, existing, deps);
@@ -745,6 +765,8 @@ async function deliver(
     readAt: 0,
     posted: false,
     catchUp: false,
+    held: null,
+    wentOut: false,
   };
   deps.state.state.sessions[id] = session;
   // Only one session reads a folder, so each file goes once, though the old
